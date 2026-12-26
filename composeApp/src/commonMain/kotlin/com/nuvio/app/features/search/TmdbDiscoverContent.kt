@@ -99,7 +99,7 @@ private fun TmdbDiscoverBlock(
                     .firstOrNull { it.key == (state.genreId?.toString() ?: "") }
                     ?.label ?: "全部",
                 selectedKey = state.genreId?.toString() ?: "",
-                options = TmdbDiscoverOptions.genreOptions(state.mediaType),
+                options = TmdbDiscoverOptions.genreOptions(state.mediaType).map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setGenre(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
@@ -108,7 +108,7 @@ private fun TmdbDiscoverBlock(
                     .firstOrNull { it.key == (state.countryCode ?: "") }
                     ?.label ?: "全部",
                 selectedKey = state.countryCode ?: "",
-                options = TmdbDiscoverOptions.countries,
+                options = TmdbDiscoverOptions.countries.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
                     TmdbDiscoverRepository.setCountry(option.key.takeIf { it.isNotBlank() })
                 },
@@ -119,7 +119,7 @@ private fun TmdbDiscoverBlock(
                     .firstOrNull { it.key == (state.languageCode ?: "") }
                     ?.label ?: "全部",
                 selectedKey = state.languageCode ?: "",
-                options = TmdbDiscoverOptions.languages,
+                options = TmdbDiscoverOptions.languages.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
                     TmdbDiscoverRepository.setLanguage(option.key.takeIf { it.isNotBlank() })
                 },
@@ -128,7 +128,7 @@ private fun TmdbDiscoverBlock(
                 title = "年份",
                 label = state.year?.toString() ?: "全部",
                 selectedKey = state.year?.toString() ?: "",
-                options = TmdbDiscoverOptions.years,
+                options = TmdbDiscoverOptions.years.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setYear(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
@@ -137,14 +137,14 @@ private fun TmdbDiscoverBlock(
                     .firstOrNull { it.key == (state.minRating?.toString() ?: "") }
                     ?.label ?: "全部",
                 selectedKey = state.minRating?.toString() ?: "",
-                options = TmdbDiscoverOptions.ratings,
+                options = TmdbDiscoverOptions.ratings.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setMinRating(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
                 title = "排序",
                 label = state.sort.label,
                 selectedKey = state.sort.key,
-                options = TmdbDiscoverOptions.sorts,
+                options = TmdbDiscoverOptions.sorts.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
                     TmdbDiscoverSort.entries
                         .firstOrNull { it.key == option.key }
