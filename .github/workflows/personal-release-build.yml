@@ -6,6 +6,10 @@ name: Personal Release Build
 
 on:
   workflow_dispatch:
+  # The personal branch is not the default branch, so `gh workflow run` cannot resolve this file
+  # by name; a push to personal is the trigger. Every push produces a fixed-signed release APK.
+  push:
+    branches: [personal]
 
 permissions:
   contents: read
