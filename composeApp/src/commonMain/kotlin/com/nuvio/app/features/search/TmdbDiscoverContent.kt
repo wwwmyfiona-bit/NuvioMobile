@@ -61,8 +61,8 @@ private fun TmdbDiscoverBlock(
 ) {
     val state by TmdbDiscoverRepository.state.collectAsStateWithLifecycle()
     val tmdbSettings by TmdbSettingsRepository.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { TmdbDiscoverRepository.ensureLoaded() }
-    // Re-run when bebe fills or changes the TMDB key in Settings → Integrations → TMDB.
+    // One request per key change: this also covers the first composition (no separate ensureLoaded,
+    // which would fire a second identical request).
     LaunchedEffect(tmdbSettings.apiKey) { TmdbDiscoverRepository.reload() }
 
     Column(modifier = Modifier.fillMaxWidth()) {

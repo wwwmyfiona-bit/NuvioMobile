@@ -1,0 +1,92 @@
+name: Personal Release Build
+
+# Fixed-signing release build for the personal fork (bebe's keystore via GitHub Secrets).
+# Refuses to build when the signing secrets are missing: a random-signed APK cannot upgrade an
+# installed build, so it must never be handed over as if it were the deliverable.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-release-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-release-build:
+    name: Build fullRelease APKs (fixed signing)
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.PERSONAL_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.PERSONAL_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.PERSONAL_KEY_PASSWORD }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Require fixed-signing secrets
+        run: |
+          missing=()
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              missing+=("${name}")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "Missing fixed-signing secrets: ${missing[*]}" >&2
+            echo "Refusing to build: a randomly signed APK cannot be installed over an existing build." >&2
+            exit 1
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Prepare signing properties
+        run: |
+          keystore_path="${RUNNER_TEMP}/personal-release.jks"
+          printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${keystore_path}"
+          : > local.properties
+          printf 'NUVIO_RELEASE_STORE_FILE=%s\n' "${keystore_path}" >> local.properties
+          printf 'NUVIO_RELEASE_STORE_PASSWORD=%s\n' "${KEYSTORE_PASSWORD}" >> local.properties
+          printf 'NUVIO_RELEASE_KEY_ALIAS=%s\n' "${KEY_ALIAS}" >> local.properties
+          printf 'NUVIO_RELEASE_KEY_PASSWORD=%s\n' "${KEY_PASSWORD}" >> local.properties
+          keytool -list -keystore "${keystore_path}" -storepass "${KEYSTORE_PASSWORD}" -alias "${KEY_ALIAS}" > /dev/null
+          echo "keystore loaded and alias verified"
+
+      - name: Build full release APKs
+        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore --stacktrace
+
+      - name: Verify signing certificates match
+        run: |
+          apksigner=$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner | sort -V | tail -1)
+          digests=""
+          for apk in androidApp/build/outputs/apk/full/release/*.apk; do
+            echo "== ${apk}"
+            digest=$("${apksigner}" verify --print-certs "${apk}" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+            echo "certificate SHA-256: ${digest}"
+            digests="${digests}${digest}"$'\n'
+          done
+          unique=$(printf '%s' "${digests}" | sort -u | grep -c .)
+          echo "unique certificate digests: ${unique}"
+          if [[ "${unique}" != "1" ]]; then
+            echo "APK signing certificates differ across ABIs" >&2
+            exit 1
+          fi
+
+      - name: Upload release APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: androidApp-full-release-apks
+          path: androidApp/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+          retention-days: 7

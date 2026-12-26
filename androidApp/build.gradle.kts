@@ -170,6 +170,11 @@ androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.applicationId.set("com.nuviodebug.com")
     }
+    // Personal fork: the release variant ships under its own application id so it coexists with
+    // the official app (com.nuvio.app) and with the debug build (com.nuviodebug.com).
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.applicationId.set("com.nuviopersonal.com")
+    }
     onVariants(selector().withBuildType("benchmark")) { variant ->
         variant.applicationId.set("com.nuviodebug.com")
     }

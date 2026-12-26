@@ -8,6 +8,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,10 @@ internal fun Nuvio115SettingsCard(
     modifier: Modifier = Modifier,
 ) {
     val state by Nuvio115SettingsRepository.state.collectAsStateWithLifecycle()
+    // The index JSON can be large; read the counts once per card composition instead of parsing
+    // it on every keystroke in the token field.
+    val indexedCount = remember { Nuvio115Index.keyCount() }
+    val pendingCount = remember { Nuvio115Index.pendingCount() }
 
     Column(
         modifier = modifier
@@ -56,7 +61,7 @@ internal fun Nuvio115SettingsCard(
                 .padding(top = 8.dp),
         )
         Text(
-            text = "已索引 " + Nuvio115Index.keyCount() + " 个条目，待确认 " + Nuvio115Index.pendingCount() + " 个。",
+            text = "已索引 $indexedCount 个条目，待确认 $pendingCount 个。",
             modifier = Modifier.padding(top = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

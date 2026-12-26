@@ -63,7 +63,15 @@ internal fun LazyListScope.integrationsContent(
             }
         }
     }
-    // Personal build: built-in 115 source settings (OpenList address + token typed by bebe).
-    item { Nuvio115SettingsCard() }
-    item { com.nuvio.app.features.personal.PersonalCredentialsCard() }
+    // Personal build: the local 115 source and the third-party credential entry, in their own
+    // section so they are visible at the bottom of Integrations (no login or feature flag needed).
+    item {
+        SettingsSection(
+            title = "个人版",
+            isTablet = isTablet,
+        ) {
+            Nuvio115SettingsCard()
+            com.nuvio.app.features.personal.PersonalCredentialsCard()
+        }
+    }
 }
