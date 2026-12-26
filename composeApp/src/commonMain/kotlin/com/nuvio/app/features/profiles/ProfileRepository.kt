@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.isAnonymous
+import com.nuvio.app.core.auth.userId
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.sync.ProfileSettingsSync
@@ -550,7 +551,7 @@ object ProfileRepository {
      * Personal build: PINs live on the device only. The profile record carries the enabled flag and
      * the salted digest stays in [ProfilePinCacheStorage], so unlock works with no backend.
      */
-    private fun setPinLocally(profileIndex: Int, pin: String): PinVerifyResult {
+    private suspend fun setPinLocally(profileIndex: Int, pin: String): PinVerifyResult {
         val profiles = _state.value.profiles.map { profile ->
             if (profile.profileIndex == profileIndex) profile.copy(pinEnabled = true) else profile
         }
@@ -569,7 +570,7 @@ object ProfileRepository {
         return PinVerifyResult(unlocked = true)
     }
 
-    private fun clearPinLocally(profileIndex: Int): PinVerifyResult {
+    private suspend fun clearPinLocally(profileIndex: Int): PinVerifyResult {
         val profiles = _state.value.profiles.map { profile ->
             if (profile.profileIndex == profileIndex) profile.copy(pinEnabled = false) else profile
         }
