@@ -46,6 +46,7 @@ object ProfileBackgroundRepository {
 
     fun ensureLoaded() {
         hydrateFromCacheIfNeeded()
+        if (!SupabaseProvider.isConfigured) return
         if (remoteLoaded || loadJob?.isActive == true) return
         loadJob = scope.launch {
             try {

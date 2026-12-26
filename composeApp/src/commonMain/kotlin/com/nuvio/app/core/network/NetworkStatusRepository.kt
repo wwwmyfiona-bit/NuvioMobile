@@ -136,6 +136,12 @@ object NetworkStatusRepository {
             return NetworkCondition.NoInternet
         }
 
+        // Personal builds have no official backend configured; the public-internet probe is the
+        // only reachability signal, so the app is never stuck on "servers unreachable".
+        if (!SupabaseProvider.isConfigured) {
+            return NetworkCondition.Online
+        }
+
         val supabaseReachable = SupabaseEndpointConfig.restEndpointUrls().any { url ->
             probeReachable(
                 url = url,

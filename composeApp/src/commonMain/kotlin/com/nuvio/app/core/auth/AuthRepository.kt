@@ -56,6 +56,15 @@ object AuthRepository {
             )
         }
 
+        if (!SupabaseProvider.isConfigured) {
+            // Personal build: no official backend is configured. Stay fully local with an
+            // anonymous local profile and never open a Supabase session.
+            if (_state.value !is AuthState.Authenticated) {
+                signInAnonymously()
+            }
+            return
+        }
+
         sessionStatusJob = scope.launch {
             if (AuthStorage.loadFlag(KEY_SIGNED_OUT_NOTICE)) {
                 _error.value = getString(Res.string.auth_notice_signed_out)

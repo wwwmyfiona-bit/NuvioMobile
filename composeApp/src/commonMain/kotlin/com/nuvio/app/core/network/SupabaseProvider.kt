@@ -26,9 +26,19 @@ object SupabaseProvider {
     private var cachedClient: SupabaseClient? = null
     private val rateLimitCoordinator = BackendRateLimitCoordinator()
 
+    /**
+     * False on builds where no official backend is configured (the personal fork).
+     * Callers use this to stay on local storage instead of touching Supabase.
+     */
+    val isConfigured: Boolean
+        get() = ServerConfigurationRepository.active.value.let { configuration ->
+            configuration.backendUrl.isNotBlank() && configuration.publishableKey.isNotBlank()
+        }
+
     @OptIn(SupabaseInternal::class)
     val client: SupabaseClient
         get() = synchronized(clientLock) {
+            check(isConfigured) { "No Nuvio backend configured; this build is local-only" }
             cachedClient ?: createClient().also { cachedClient = it }
         }
 

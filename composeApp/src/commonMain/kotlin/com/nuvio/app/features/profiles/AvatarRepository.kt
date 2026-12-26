@@ -95,6 +95,10 @@ object AvatarRepository {
     suspend fun fetchAvatars() {
         hydrateFromCacheIfNeeded()
         ensureMemberAccessObserver()
+        if (!SupabaseProvider.isConfigured) {
+            publishLocalCatalog()
+            return
+        }
         if (standardLoaded && standardCatalog.isNotEmpty()) {
             publishCatalog()
             return
@@ -105,6 +109,10 @@ object AvatarRepository {
     suspend fun refreshAvatars(force: Boolean = false) {
         hydrateFromCacheIfNeeded()
         ensureMemberAccessObserver()
+        if (!SupabaseProvider.isConfigured) {
+            publishLocalCatalog()
+            return
+        }
         if (force || isRefreshDue(lastStandardRefresh)) {
             fetchStandardCatalog()
         }
@@ -257,6 +265,14 @@ object AvatarRepository {
                 ),
             ),
         )
+    }
+
+    private fun publishLocalCatalog() {
+        if (standardCatalog.isEmpty()) {
+            standardCatalog = LocalAvatarCatalog.items
+            standardLoaded = true
+        }
+        publishCatalog()
     }
 
     private fun publishCatalog() {
