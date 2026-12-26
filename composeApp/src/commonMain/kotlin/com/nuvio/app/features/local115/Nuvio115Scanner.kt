@@ -92,6 +92,14 @@ internal object Nuvio115Scanner {
 
     private val mutex = Mutex()
 
+    /** Last scan failure, so the settings card can show why the index stayed empty. */
+    var lastError: String? = null
+        private set
+
+    fun clearLastError() {
+        lastError = null
+    }
+
     /** Scans at most once per 30 seconds unless [force]. Returns the number of index keys. */
     suspend fun scanIfDue(settings: Nuvio115Settings, force: Boolean = false): Int {
         val now = EpisodeReleaseDatePlatform.nowEpochMs()
@@ -102,7 +110,14 @@ internal object Nuvio115Scanner {
                 return@withLock Nuvio115Index.keyCount()
             }
             Nuvio115Storage.saveLastScanMs(current)
-            runCatching { scan(settings) }.getOrElse { Nuvio115Index.keyCount() }
+            lastError = null
+            runCatching { scan(settings) }.fold(
+                onSuccess = { it },
+                onFailure = { error ->
+                    lastError = error.message ?: error::class.simpleName ?: "scan failed"
+                    Nuvio115Index.keyCount()
+                },
+            )
         }
     }
 

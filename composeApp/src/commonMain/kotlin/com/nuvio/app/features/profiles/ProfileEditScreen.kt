@@ -479,12 +479,22 @@ private fun ProfileIdentityCard(
                             contentScale = ContentScale.Crop,
                         )
                     } else if (selectedAvatar != null) {
-                        AsyncImage(
-                            model = avatarImageUrl(selectedAvatar),
-                            contentDescription = selectedAvatar.displayName,
-                            modifier = Modifier.size(88.dp).clip(CircleShape),
-                            contentScale = ContentScale.Crop,
-                        )
+                        val avatarImage = avatarImageUrl(selectedAvatar)
+                        if (avatarImage != null) {
+                            AsyncImage(
+                                model = avatarImage,
+                                contentDescription = selectedAvatar.displayName,
+                                modifier = Modifier.size(88.dp).clip(CircleShape),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Text(
+                                text = LocalAvatarCatalog.glyphFor(selectedAvatar.id) ?: selectedAvatar.displayName.take(1),
+                                style = MaterialTheme.typography.displayMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     } else if (name.isNotBlank()) {
                         Text(
                             text = name.take(1).uppercase(),

@@ -34,7 +34,7 @@ object Nuvio115SettingsRepository {
         return _state.value
     }
 
-    private fun ensureLoaded() {
+    fun ensureLoaded() {
         if (loaded) return
         loaded = true
         val baseUrl = Nuvio115Storage.loadBaseUrl()?.trim()?.takeIf { it.isNotBlank() }

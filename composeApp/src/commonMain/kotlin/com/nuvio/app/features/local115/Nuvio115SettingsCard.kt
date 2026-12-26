@@ -4,11 +4,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -19,16 +23,46 @@ import com.nuvio.app.features.settings.SettingsSecretTextField
 /**
  * Settings block for the built-in 115 source. The token is typed here by bebe and only stored on
  * this device; it is never logged and never leaves the phone except to the local OpenList app.
+ *
+ * The stored settings are loaded on first composition (`ensureLoaded`), so the token typed in an
+ * earlier session is shown again after a restart, and the index can be built from this card.
  */
 @Composable
 internal fun Nuvio115SettingsCard(
     modifier: Modifier = Modifier,
 ) {
     val state by Nuvio115SettingsRepository.state.collectAsStateWithLifecycle()
-    // The index JSON can be large; read the counts once per card composition instead of parsing
-    // it on every keystroke in the token field.
-    val indexedCount = remember { Nuvio115Index.keyCount() }
-    val pendingCount = remember { Nuvio115Index.pendingCount() }
+    LaunchedEffect(Unit) { Nuvio115SettingsRepository.ensureLoaded() }
+
+    // The index JSON can be large; read the counts once and refresh them after a scan.
+    var indexedCount by remember { mutableStateOf(Nuvio115Index.keyCount()) }
+    var pendingCount by remember { mutableStateOf(Nuvio115Index.pendingCount()) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+    var scanTrigger by remember { mutableStateOf(0) }
+
+    LaunchedEffect(scanTrigger) {
+        if (scanTrigger == 0) return@LaunchedEffect
+        scanning = true
+        scanMessage = null
+        Nuvio115Scanner.clearLastError()
+        val result = runCatching { Nuvio115Scanner.scanIfDue(Nuvio115SettingsRepository.snapshot(), force = true) }
+        indexedCount = Nuvio115Index.keyCount()
+        pendingCount = Nuvio115Index.pendingCount()
+        scanMessage = when {
+            result.isFailure -> "扫描失败：${result.exceptionOrNull()?.message ?: "未知错误"}（检查 OpenList 地址与令牌）"
+            Nuvio115Scanner.lastError != null -> "扫描失败：${Nuvio115Scanner.lastError}（检查 OpenList 地址与令牌）"
+            else -> "扫描完成：索引 $indexedCount 个条目，待确认 $pendingCount 个。"
+        }
+        scanning = false
+    }
+
+    // With a token saved and nothing indexed yet, run one scan so the count is not stuck at zero.
+    LaunchedEffect(state.token, indexedCount) {
+        if (state.token.isNotBlank() && indexedCount == 0 && scanTrigger == 0) {
+            scanTrigger = 1
+        }
+    }
 
     Column(
         modifier = modifier
@@ -60,11 +94,40 @@ internal fun Nuvio115SettingsCard(
                 .fillMaxWidth()
                 .padding(top = 8.dp),
         )
+        if (state.token.isBlank()) {
+            Text(
+                text = "未填写 OpenList 令牌：填入后（立即保存到本机）会自动扫描一次索引。",
+                modifier = Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         Text(
             text = "已索引 $indexedCount 个条目，待确认 $pendingCount 个。",
             modifier = Modifier.padding(top = 8.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        OutlinedButton(
+            onClick = {
+                if (state.token.isBlank()) {
+                    scanMessage = "请先填写 OpenList 令牌，再扫描索引。"
+                } else if (!scanning) {
+                    scanTrigger += 1
+                }
+            },
+            enabled = !scanning,
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            Text(if (scanning) "正在扫描…" else "扫描 115 索引")
+        }
+        scanMessage?.let { message ->
+            Text(
+                text = message,
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
