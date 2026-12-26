@@ -106,9 +106,9 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |package com.nuvio.app.features.trakt
                 |
                 |object TraktConfig {
-                |    const val CLIENT_ID = "${props.getProperty("TRAKT_CLIENT_ID", "")}" 
-                |    const val CLIENT_SECRET = "${props.getProperty("TRAKT_CLIENT_SECRET", "")}" 
-                |    const val REDIRECT_URI = "${props.getProperty("TRAKT_REDIRECT_URI", "nuvio://auth/trakt")}" 
+                |    val CLIENT_ID: String get() = com.nuvio.app.core.personal.PersonalCredentials.traktClientId("${props.getProperty("TRAKT_CLIENT_ID", "")}")
+                |    val CLIENT_SECRET: String get() = com.nuvio.app.core.personal.PersonalCredentials.traktClientSecret("${props.getProperty("TRAKT_CLIENT_SECRET", "")}")
+                |    const val REDIRECT_URI = "${props.getProperty("TRAKT_REDIRECT_URI", "nuvio://auth/trakt")}"
                 |}
                 """.trimMargin()
             )
@@ -121,7 +121,7 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |package com.nuvio.app.features.simkl
                 |
                 |object SimklConfig {
-                |    const val CLIENT_ID = "${props.getProperty("SIMKL_CLIENT_ID", "")}"
+                |    val CLIENT_ID: String get() = com.nuvio.app.core.personal.PersonalCredentials.simklClientId("${props.getProperty("SIMKL_CLIENT_ID", "")}")
                 |    const val REDIRECT_URI = "${props.getProperty("SIMKL_REDIRECT_URI", "nuvio://auth/simkl")}"
                 |    const val APP_NAME = "${props.getProperty("SIMKL_APP_NAME", "nuvio")}"
                 |}
@@ -136,7 +136,7 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |package com.nuvio.app.features.mdblist
                 |
                 |object MdbListConfig {
-                |    const val CLIENT_ID = "${props.getProperty("MDBLIST_CLIENT_ID", "")}"
+                |    val CLIENT_ID: String get() = com.nuvio.app.core.personal.PersonalCredentials.mdbListClientId("${props.getProperty("MDBLIST_CLIENT_ID", "")}")
                 |}
                 """.trimMargin()
             )

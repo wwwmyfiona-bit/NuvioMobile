@@ -1,0 +1,313 @@
+package com.nuvio.app.features.local115
+
+import com.nuvio.app.core.time.EpisodeReleaseDatePlatform
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class Nuvio115Sub(
+    val path: String,
+    val lang: String = "und",
+    val name: String = "",
+)
+
+@Serializable
+internal data class Nuvio115Entry(
+    val path: String,
+    val title: String = "",
+    val subs: List<Nuvio115Sub> = emptyList(),
+)
+
+@Serializable
+internal data class Nuvio115Pending(
+    val path: String,
+    val name: String,
+    val title: String = "",
+    val year: Int? = null,
+    val reason: String = "",
+    val candidates: List<String> = emptyList(),
+)
+
+/** The on-device index, keyed by IMDb id (`tt1234567`) or IMDb id + season + episode (`tt1234567:1:2`). */
+internal object Nuvio115Index {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    fun load(): Map<String, List<Nuvio115Entry>> {
+        val raw = Nuvio115Storage.loadIndexJson().orEmpty().trim()
+        if (raw.isEmpty()) return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, List<Nuvio115Entry>>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    fun save(index: Map<String, List<Nuvio115Entry>>) {
+        Nuvio115Storage.saveIndexJson(json.encodeToString(index))
+    }
+
+    fun entriesFor(mediaKey: String): List<Nuvio115Entry> = load()[mediaKey].orEmpty()
+
+    fun keyCount(): Int = load().size
+
+    fun pendingCount(): Int {
+        val raw = Nuvio115Storage.loadPendingJson().orEmpty().trim()
+        if (raw.isEmpty()) return 0
+        return runCatching { json.decodeFromString<List<Nuvio115Pending>>(raw).size }.getOrDefault(0)
+    }
+
+    internal fun savePending(entries: List<Nuvio115Pending>) {
+        Nuvio115Storage.savePendingJson(json.encodeToString(entries))
+    }
+}
+
+/**
+ * Port of the Termux `nuvio115` indexer (scan.py) into the app: walks `/115/movies` through the
+ * OpenList app, parses release names, resolves IMDb ids with IMDb's public suggestion endpoint,
+ * keeps ambiguous matches in `pending` instead of writing them, and attaches same-title subtitles.
+ */
+internal object Nuvio115Scanner {
+    private const val ROOT = "/115/movies"
+    private const val MAX_DEPTH = 3
+    private const val SCAN_THROTTLE_MS = 30_000L
+
+    private val VIDEO_EXT = setOf(
+        ".mkv", ".mp4", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".webm", ".flv", ".rmvb", ".iso",
+    )
+    private val SUB_EXT = setOf(".srt", ".ass", ".ssa", ".vtt", ".sub")
+
+    private val episodeSxE = Regex("[Ss](\\d{1,2})[Ee](\\d{1,3})")
+    private val episodeNxN = Regex("(?<![0-9])(\\d{1,2})x(\\d{1,3})(?![0-9])")
+    private val episodeCn = Regex("第\\s*(\\d{1,3})\\s*[集话話]")
+    private val episodeCut = Regex("[._ -][Ss]\\d{1,2}[Ee]\\d{1,3}.*$")
+    private val yearRegex = Regex("(?<![0-9])((?:19|20)\\d{2})(?![0-9])")
+    private val separators = Regex("[._]+")
+    private val spaces = Regex("\\s+")
+    private val nonAlnum = Regex("[^a-z0-9]+")
+
+    /** Release names that carry a country suffix the IMDb title lacks. */
+    private val knownAliases = mapOf(
+        "queer as folk us" to ImdbCandidate("tt0262985", "Queer as Folk", 2000, "tvSeries"),
+    )
+
+    private val mutex = Mutex()
+
+    /** Scans at most once per 30 seconds unless [force]. Returns the number of index keys. */
+    suspend fun scanIfDue(settings: Nuvio115Settings, force: Boolean = false): Int {
+        val now = EpisodeReleaseDatePlatform.nowEpochMs()
+        if (!force && now - Nuvio115Storage.loadLastScanMs() < SCAN_THROTTLE_MS) return Nuvio115Index.keyCount()
+        return mutex.withLock {
+            val current = EpisodeReleaseDatePlatform.nowEpochMs()
+            if (!force && current - Nuvio115Storage.loadLastScanMs() < SCAN_THROTTLE_MS) {
+                return@withLock Nuvio115Index.keyCount()
+            }
+            Nuvio115Storage.saveLastScanMs(current)
+            runCatching { scan(settings) }.getOrElse { Nuvio115Index.keyCount() }
+        }
+    }
+
+    private suspend fun scan(settings: Nuvio115Settings): Int {
+        val files = mutableListOf<OpenListFile>()
+        walk(settings, ROOT, 0, files)
+        val videos = files.filter { it.name.extension() in VIDEO_EXT }
+        val subs = files.filter { it.name.extension() in SUB_EXT }
+
+        val index = Nuvio115Index.load()
+            .mapValues { it.value.toMutableList() }
+            .toMutableMap()
+        val indexedPaths = index.values.flatMap { entries -> entries.map { it.path } }.toSet()
+        val pending = mutableListOf<Nuvio115Pending>()
+
+        for (video in videos) {
+            if (video.path in indexedPaths) continue
+            val parsed = parseRelease(video.name)
+            if (parsed.title.isBlank()) {
+                pending += Nuvio115Pending(video.path, video.name, reason = "unparseable filename")
+                continue
+            }
+            val episode = parseEpisode(video.name)
+            val lookup = runCatching { Nuvio115Client.imdbSuggest(parsed.title) }
+            val candidates = lookup.getOrNull()
+            if (candidates == null) {
+                pending += Nuvio115Pending(
+                    path = video.path,
+                    name = video.name,
+                    title = parsed.title,
+                    year = parsed.year,
+                    reason = "lookup failed: ${lookup.exceptionOrNull()?.message}",
+                )
+                continue
+            }
+            val matched = match(parsed.title, parsed.year, candidates, series = episode != null)
+            val hit = matched.first
+            if (hit == null) {
+                pending += Nuvio115Pending(
+                    path = video.path,
+                    name = video.name,
+                    title = parsed.title,
+                    year = parsed.year,
+                    reason = "ambiguous",
+                    candidates = matched.second.map { candidate -> "${candidate.id} ${candidate.title} (${candidate.year ?: "-"})" },
+                )
+                continue
+            }
+            val key = if (episode != null) {
+                "${hit.id}:${episode.first}:${episode.second}"
+            } else {
+                hit.id
+            }
+            val label = if (episode != null) {
+                "${hit.title} S${pad2(episode.first)}E${pad2(episode.second)}" + qualitySuffix(parsed.quality)
+            } else {
+                "${hit.title} (${hit.year ?: parsed.year ?: ""})".trim() + qualitySuffix(parsed.quality)
+            }
+            val entry = Nuvio115Entry(
+                path = video.path,
+                title = label,
+                subs = subsFor(video.path, subs),
+            )
+            val existing = index[key] ?: mutableListOf()
+            if (existing.none { it.path == video.path }) existing += entry
+            index[key] = existing
+        }
+
+        // Drop entries whose file disappeared from the mount.
+        val presentPaths = videos.map { it.path }.toSet()
+        val cleaned = index.mapValues { (_, entries) -> entries.filter { it.path in presentPaths } }
+            .filterValues { it.isNotEmpty() }
+        Nuvio115Index.save(cleaned)
+        Nuvio115Index.savePending(pending)
+        return cleaned.size
+    }
+
+    private suspend fun walk(
+        settings: Nuvio115Settings,
+        path: String,
+        depth: Int,
+        out: MutableList<OpenListFile>,
+    ) {
+        val items = runCatching { Nuvio115Client.list(settings, path) }.getOrElse { emptyList() }
+        for (item in items) {
+            if (item.isDir) {
+                if (depth < MAX_DEPTH) walk(settings, item.path, depth + 1, out)
+            } else {
+                val ext = item.name.extension()
+                if (ext in VIDEO_EXT || ext in SUB_EXT) out += item
+            }
+        }
+    }
+
+    private fun subsFor(videoPath: String, subs: List<OpenListFile>): List<Nuvio115Sub> {
+        val videoName = videoPath.substringAfterLast('/')
+        val stem = videoName.substringBeforeLast('.', videoName).lowercase()
+        val dir = videoPath.substringBeforeLast('/', "")
+        return subs.mapNotNull { sub ->
+            val subStem = sub.name.substringBeforeLast('.', sub.name).lowercase()
+            val sameStem = subStem == stem || subStem.startsWith(stem + ".") || subStem.startsWith(stem + "_")
+            val sameFolder = dir.isNotEmpty() && dir != ROOT && sub.path.startsWith("$dir/")
+            if (!sameStem && !sameFolder) return@mapNotNull null
+            Nuvio115Sub(path = sub.path, lang = subLanguage(sub.name), name = sub.name)
+        }
+    }
+
+    internal fun subLanguage(name: String): String {
+        val low = name.lowercase()
+        if (listOf(".zh", ".chi", "chs", "cht", "中文", "简体", "繁体", ".cn").any { it in low }) return "chi"
+        if (".en" in low || "eng" in low || "english" in low) return "eng"
+        if (".fre" in low || "français" in low || "french" in low) return "fre"
+        if (".ja" in low || "jpn" in low) return "jpn"
+        if (".ko" in low || "kor" in low) return "kor"
+        return "und"
+    }
+
+    internal fun parseEpisode(name: String): Pair<Int, Int>? {
+        val stem = name.substringBeforeLast('.', name)
+        episodeSxE.find(stem)?.let { return it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+        episodeNxN.find(stem)?.let { return it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+        episodeCn.find(stem)?.let { return 1 to it.groupValues[1].toInt() }
+        return null
+    }
+
+    internal data class ParsedRelease(val title: String, val year: Int?, val quality: String)
+
+    internal fun parseRelease(name: String): ParsedRelease {
+        val full = name.substringBeforeLast('.', name)
+        var stem = full
+        episodeCut.find(stem)?.let { match -> stem = stem.substring(0, match.range.first) }
+        val yearMatch = yearRegex.find(stem)
+        val titleRaw: String
+        val year: Int?
+        if (yearMatch != null) {
+            titleRaw = stem.substring(0, yearMatch.range.first)
+            year = yearMatch.groupValues[1].toIntOrNull()
+        } else {
+            titleRaw = stem
+            year = null
+        }
+        val title = spaces.replace(separators.replace(titleRaw, " "), " ").trim(' ', '-')
+        val quality = qualityLabels.filter { (pattern, _) -> Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(full) }
+            .map { it.second }
+        return ParsedRelease(title, year, quality.joinToString(" "))
+    }
+
+    private fun qualitySuffix(quality: String): String = if (quality.isBlank()) "" else " $quality"
+
+    private val qualityLabels = listOf(
+        "2160p" to "2160p",
+        "1080p" to "1080p",
+        "720p" to "720p",
+        "\\bDV\\b" to "DV",
+        "HDR10\\+?|\\bHDR\\b" to "HDR",
+        "DDP5\\.1" to "DDP5.1",
+        "TrueHD" to "TrueHD",
+        "Atmos" to "Atmos",
+        "H\\.?265|HEVC" to "H.265",
+        "H\\.?264|AVC" to "H.264",
+        "WEB-DL" to "WEB-DL",
+        "BluRay" to "BluRay",
+        "REMUX" to "REMUX",
+    )
+
+    private fun norm(value: String): String = nonAlnum.replace(value.lowercase(), "")
+
+    /** Returns (match, ambiguous candidates). Ambiguity is never written into the index. */
+    internal fun match(
+        title: String,
+        year: Int?,
+        candidates: List<ImdbCandidate>,
+        series: Boolean,
+    ): Pair<ImdbCandidate?, List<ImdbCandidate>> {
+        knownAliases[title.trim().lowercase()]?.let { return it to emptyList() }
+        var pool = candidates
+        if (series) {
+            val tv = candidates.filter { it.kind == "tvSeries" || it.kind == "tvMiniSeries" }
+            val exactTv = tv.filter { norm(it.title) == norm(title) }
+            if (exactTv.size == 1) return exactTv[0] to emptyList()
+            if (exactTv.size > 1) {
+                val byYear = if (year != null) exactTv.filter { it.year != null && kotlin.math.abs(it.year - year) <= 1 } else emptyList()
+                if (byYear.size == 1) return byYear[0] to emptyList()
+                return null to exactTv
+            }
+            pool = tv.ifEmpty { candidates }
+        }
+        val exact = pool.filter { norm(it.title) == norm(title) && (year == null || it.year == year) }
+        if (exact.size == 1) return exact[0] to emptyList()
+        if (exact.size > 1) return null to exact
+        val loose = if (year != null) {
+            pool.filter {
+                it.year == year && (norm(title) in norm(it.title) || norm(it.title) in norm(title))
+            }
+        } else {
+            emptyList()
+        }
+        if (loose.size == 1) return loose[0] to emptyList()
+        return null to pool.take(5)
+    }
+
+    private fun pad2(value: Int): String = if (value < 10) "0$value" else value.toString()
+
+    private fun String.extension(): String {
+        val index = lastIndexOf('.')
+        return if (index >= 0) substring(index).lowercase() else ""
+    }
+}

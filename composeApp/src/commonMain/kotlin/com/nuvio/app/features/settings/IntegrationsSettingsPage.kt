@@ -13,6 +13,7 @@ import nuvio.composeapp.generated.resources.compose_settings_page_usenet
 import nuvio.composeapp.generated.resources.settings_integrations_usenet_description
 import com.nuvio.app.features.usenet.UsenetRepository
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.features.local115.Nuvio115SettingsCard
 
 internal fun LazyListScope.integrationsContent(
     isTablet: Boolean,
@@ -62,4 +63,7 @@ internal fun LazyListScope.integrationsContent(
             }
         }
     }
+    // Personal build: built-in 115 source settings (OpenList address + token typed by bebe).
+    item { Nuvio115SettingsCard() }
+    item { com.nuvio.app.features.personal.PersonalCredentialsCard() }
 }

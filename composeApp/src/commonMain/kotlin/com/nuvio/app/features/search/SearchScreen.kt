@@ -306,6 +306,13 @@ fun SearchScreen(
                     )
                 }
             }
+                tmdbDiscoverContent(
+                    columns = discoverColumns,
+                    watchedKeys = watchedUiState.watchedKeys,
+                    fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                    onPosterClick = onPosterClick,
+                    onPosterLongClick = onPosterLongClick,
+                )
                 discoverContent(
                     state = discoverUiState,
                     isSourceLoading = addonManifestsLoading,
