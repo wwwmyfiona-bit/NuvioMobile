@@ -83,6 +83,16 @@ jobs:
             exit 1
           fi
 
+      - name: Report APK metadata
+        run: |
+          aapt2=$(ls -1 "${ANDROID_HOME}"/build-tools/*/aapt2 | sort -V | tail -1)
+          for apk in androidApp/build/outputs/apk/full/release/*.apk; do
+            echo "== ${apk}"
+            stat -c 'size_bytes=%s' "${apk}"
+            sha256sum "${apk}"
+            "${aapt2}" dump badging "${apk}" | grep -E "^(package|native-code)" | head -3
+          done
+
       - name: Upload release APKs
         uses: actions/upload-artifact@v7
         with:
