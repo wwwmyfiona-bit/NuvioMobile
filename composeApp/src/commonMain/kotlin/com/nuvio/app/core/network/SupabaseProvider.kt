@@ -27,11 +27,19 @@ object SupabaseProvider {
     private val rateLimitCoordinator = BackendRateLimitCoordinator()
 
     /**
-     * False on builds where no official backend is configured (the personal fork).
+     * True when this build ships no official backend at all (the personal fork: the generated
+     * `SupabaseConfig` URL/key are empty). Such a build is local-only no matter what an older
+     * install of the same package left in the `server_configuration` preferences.
+     */
+    val isLocalOnlyBuild: Boolean
+        get() = SupabaseConfig.URL.isBlank() || SupabaseConfig.ANON_KEY.isBlank()
+
+    /**
+     * False on builds where no backend is usable (the personal fork).
      * Callers use this to stay on local storage instead of touching Supabase.
      */
     val isConfigured: Boolean
-        get() = ServerConfigurationRepository.active.value.let { configuration ->
+        get() = !isLocalOnlyBuild && ServerConfigurationRepository.active.value.let { configuration ->
             configuration.backendUrl.isNotBlank() && configuration.publishableKey.isNotBlank()
         }
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +52,7 @@ import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.features.membership.CosmeticEntitlement
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.membership.ProfileBackgroundRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -92,8 +94,24 @@ fun ProfileEditScreen(
     val canChooseBackground = !isNew && memberAccess.entitlements.includes(CosmeticEntitlement.PROFILE_BACKGROUNDS)
 
     val avatars by AvatarRepository.avatars.collectAsStateWithLifecycle()
+    val avatarCatalogUiState by AvatarRepository.catalogUiState.collectAsStateWithLifecycle()
+    var avatarTimedOut by remember { mutableStateOf(false) }
+    var avatarReloadKey by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         AvatarRepository.refreshAvatars()
+    }
+    LaunchedEffect(avatarReloadKey) {
+        if (avatarReloadKey > 0) AvatarRepository.refreshAvatars(force = true)
+    }
+    // Hard cap: the picker never sits on "loading" for more than 10 seconds.
+    LaunchedEffect(avatarReloadKey, avatars.size) {
+        if (avatars.isNotEmpty()) {
+            avatarTimedOut = false
+            return@LaunchedEffect
+        }
+        avatarTimedOut = false
+        delay(10_000)
+        if (AvatarRepository.avatars.value.isEmpty()) avatarTimedOut = true
     }
     LaunchedEffect(canChooseBackground) {
         if (canChooseBackground) ProfileBackgroundRepository.preloadLandscapeImages()
@@ -213,16 +231,28 @@ fun ProfileEditScreen(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val avatarFailed = avatarTimedOut || avatarCatalogUiState.state == AvatarCatalogState.Failed
                     Text(
-                        text = selectedAvatarItem?.displayName
-                            ?: if (avatars.isEmpty()) {
-                                stringResource(Res.string.profile_loading_avatars)
-                            } else {
-                                stringResource(Res.string.profile_select_avatar)
-                            },
+                        text = selectedAvatarItem?.displayName ?: when {
+                            avatars.isNotEmpty() -> stringResource(Res.string.profile_select_avatar)
+                            avatarFailed -> "头像目录加载失败，点此重试"
+                            else -> stringResource(Res.string.profile_loading_avatars)
+                        },
+                        modifier = Modifier.clickable(enabled = avatars.isEmpty()) { avatarReloadKey += 1 },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (avatars.isNotEmpty() && avatarCatalogUiState.localFallback) {
+                        Text(
+                            text = if (avatarCatalogUiState.remoteFailed) {
+                                "已加载本地头像（${avatars.size} 个）· 官方头像目录不可用，已自动回退"
+                            } else {
+                                "已加载本地头像（${avatars.size} 个）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     AvatarPicker(
                         avatars = avatars,

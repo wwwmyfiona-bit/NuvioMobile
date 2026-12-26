@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -33,6 +34,24 @@ import kotlin.time.TimeSource
 
 private const val MemberAvatarBucket = "membership-profile-avatars"
 private val AvatarCatalogRefreshInterval = 15.minutes
+private const val AvatarCatalogRequestTimeoutMs = 8_000L
+
+/** How the avatar picker is doing: loading, loaded (local or remote), or failed with nothing to show. */
+enum class AvatarCatalogState {
+    Loading,
+    Loaded,
+    Failed,
+}
+
+/**
+ * What the avatar picker shows under its title. [localFallback] means the built-in local set is in
+ * use; [remoteFailed] means a remote attempt was made and failed (the local set replaced it).
+ */
+data class AvatarCatalogUiState(
+    val state: AvatarCatalogState = AvatarCatalogState.Loading,
+    val localFallback: Boolean = false,
+    val remoteFailed: Boolean = false,
+)
 
 @Serializable
 private data class StoredAvatarCatalogPayload(
@@ -65,6 +84,9 @@ object AvatarRepository {
     private val _avatars = MutableStateFlow<List<AvatarCatalogItem>>(emptyList())
     val avatars: StateFlow<List<AvatarCatalogItem>> = _avatars.asStateFlow()
 
+    private val _catalogUiState = MutableStateFlow(AvatarCatalogUiState())
+    val catalogUiState: StateFlow<AvatarCatalogUiState> = _catalogUiState.asStateFlow()
+
     private var standardCatalog = emptyList<AvatarCatalogItem>()
     private var memberCatalog = emptyList<AvatarCatalogItem>()
     private var memberCatalogMetadata = emptyList<MemberAvatarCatalogItem>()
@@ -93,33 +115,58 @@ object AvatarRepository {
     }
 
     suspend fun fetchAvatars() {
-        hydrateFromCacheIfNeeded()
-        ensureMemberAccessObserver()
-        if (!SupabaseProvider.isConfigured) {
-            publishLocalCatalog()
-            return
+        try {
+            hydrateFromCacheIfNeeded()
+            ensureMemberAccessObserver()
+            if (localCatalogOnly()) {
+                publishLocalCatalog()
+                return
+            }
+            if (standardLoaded && standardCatalog.isNotEmpty()) {
+                publishCatalog()
+                return
+            }
+            fetchStandardCatalog()
+            // A failed or empty remote answer never leaves the picker blank.
+            if (standardCatalog.isEmpty()) publishLocalCatalog(remoteFailed = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log.e(error) { "Avatar catalog load failed; falling back to the local catalog" }
+            publishLocalCatalog(remoteFailed = true)
         }
-        if (standardLoaded && standardCatalog.isNotEmpty()) {
-            publishCatalog()
-            return
-        }
-        fetchStandardCatalog()
     }
 
     suspend fun refreshAvatars(force: Boolean = false) {
-        hydrateFromCacheIfNeeded()
-        ensureMemberAccessObserver()
-        if (!SupabaseProvider.isConfigured) {
-            publishLocalCatalog()
-            return
-        }
-        if (force || isRefreshDue(lastStandardRefresh)) {
-            fetchStandardCatalog()
-        }
-        if (hasMemberAccess && (force || isRefreshDue(lastMemberRefresh))) {
-            fetchMemberCatalog()
+        try {
+            hydrateFromCacheIfNeeded()
+            ensureMemberAccessObserver()
+            if (localCatalogOnly()) {
+                publishLocalCatalog()
+                return
+            }
+            if (force || isRefreshDue(lastStandardRefresh)) {
+                fetchStandardCatalog()
+            }
+            if (hasMemberAccess && (force || isRefreshDue(lastMemberRefresh))) {
+                fetchMemberCatalog()
+            }
+            if (standardCatalog.isEmpty()) publishLocalCatalog(remoteFailed = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log.e(error) { "Avatar catalog refresh failed; falling back to the local catalog" }
+            publishLocalCatalog(remoteFailed = true)
         }
     }
+
+    /**
+     * The personal fork has no backend of its own. Even when an older install left a server
+     * configuration behind, the picker stays on the built-in local avatars instead of waiting on
+     * an RPC that cannot answer.
+     */
+    private fun localCatalogOnly(): Boolean =
+        SupabaseProvider.isLocalOnlyBuild || !SupabaseProvider.isConfigured
 
     private fun isRefreshDue(lastRefresh: TimeMark?): Boolean =
         lastRefresh == null || lastRefresh.elapsedNow() >= AvatarCatalogRefreshInterval
@@ -143,6 +190,13 @@ object AvatarRepository {
             .mapNotNull(::loadCachedMemberAvatar)
             .sortedWith(compareBy({ it.category }, { it.sortOrder }))
         standardLoaded = standardCatalog.isNotEmpty()
+        if (standardLoaded) {
+            _catalogUiState.value = AvatarCatalogUiState(
+                state = AvatarCatalogState.Loaded,
+                localFallback = false,
+                remoteFailed = false,
+            )
+        }
         publishCatalog()
     }
 
@@ -172,19 +226,32 @@ object AvatarRepository {
         if (standardFetchInFlight) return
         standardFetchInFlight = true
         try {
-            val result = SupabaseProvider.client.postgrest.rpc("get_avatar_catalog")
-            val items = result.decodeList<AvatarCatalogItem>()
+            val response = withTimeoutOrNull(AvatarCatalogRequestTimeoutMs) {
+                SupabaseProvider.client.postgrest.rpc("get_avatar_catalog")
+            }
+            if (response == null) {
+                log.w { "Avatar catalog request timed out after ${AvatarCatalogRequestTimeoutMs}ms" }
+                publishLocalCatalog(remoteFailed = true)
+                return
+            }
+            val items = response.decodeList<AvatarCatalogItem>()
             standardCatalog = items.filter { it.isActive }.sortedWith(
                 compareBy({ it.category }, { it.sortOrder }),
             )
             standardLoaded = true
             lastStandardRefresh = TimeSource.Monotonic.markNow()
+            _catalogUiState.value = AvatarCatalogUiState(
+                state = AvatarCatalogState.Loaded,
+                localFallback = false,
+                remoteFailed = false,
+            )
             publishCatalog()
             saveCachedCatalog()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             log.e(error) { "Failed to fetch avatar catalog" }
+            publishLocalCatalog(remoteFailed = true)
         } finally {
             standardFetchInFlight = false
         }
@@ -267,12 +334,17 @@ object AvatarRepository {
         )
     }
 
-    private fun publishLocalCatalog() {
+    private fun publishLocalCatalog(remoteFailed: Boolean = false) {
         if (standardCatalog.isEmpty()) {
             standardCatalog = LocalAvatarCatalog.items
             standardLoaded = true
         }
         publishCatalog()
+        _catalogUiState.value = AvatarCatalogUiState(
+            state = if (_avatars.value.isEmpty()) AvatarCatalogState.Failed else AvatarCatalogState.Loaded,
+            localFallback = true,
+            remoteFailed = remoteFailed,
+        )
     }
 
     private fun publishCatalog() {
