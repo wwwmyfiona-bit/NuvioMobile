@@ -82,8 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nuvio.app.features.aggregate.AggregateSearchDialog
 import com.nuvio.app.features.aggregate.AggregateSearchRequest
+import com.nuvio.app.features.aggregate.AggregateWebViewScreen
 import co.touchlab.kermit.Logger
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.build.AppFeaturePolicy
@@ -1958,7 +1958,7 @@ fun MetaDetailsScreen(
 
         val aggregateQuery by AggregateSearchRequest.query.collectAsStateWithLifecycle()
         aggregateQuery?.let { searchQuery ->
-            AggregateSearchDialog(query = searchQuery, onDismiss = { AggregateSearchRequest.consume() })
+            AggregateWebViewScreen(query = searchQuery, onDismiss = { AggregateSearchRequest.consume() })
         }
 
         val ratedEpisode = episodeToRate
