@@ -50,9 +50,13 @@ internal fun Nuvio115SettingsCard(
         indexedCount = Nuvio115Index.keyCount()
         pendingCount = Nuvio115Index.pendingCount()
         scanMessage = when {
-            result.isFailure -> "扫描失败：${result.exceptionOrNull()?.message ?: "未知错误"}（检查 OpenList 地址与令牌）"
-            Nuvio115Scanner.lastError != null -> "扫描失败：${Nuvio115Scanner.lastError}（检查 OpenList 地址与令牌）"
-            else -> "扫描完成：索引 $indexedCount 个条目，待确认 $pendingCount 个。"
+            // The scanner classifies the cause (address unreachable / token rejected / path missing)
+            // and the message already names the fix, so it is shown as-is instead of one vague line.
+            result.isFailure -> result.exceptionOrNull()?.let { it as? Nuvio115Error }?.message
+                ?: "扫描失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
+            Nuvio115Scanner.lastError != null -> "扫描失败：${Nuvio115Scanner.lastError?.message}"
+            else -> Nuvio115Scanner.lastSummary?.describe()
+                ?: "扫描完成：索引 $indexedCount 个条目，待确认 $pendingCount 个。"
         }
         scanning = false
     }
@@ -126,8 +130,21 @@ internal fun Nuvio115SettingsCard(
                 text = message,
                 modifier = Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (scanMessageLooksLikeFailure(message)) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
     }
 }
+
+/** The scanner's failure texts all name their cause; a success text never starts with 扫描失败. */
+private fun scanMessageLooksLikeFailure(message: String): Boolean =
+    message.startsWith("扫描失败") ||
+        message.startsWith("连不上 OpenList") ||
+        message.startsWith("OpenList 拒绝访问") ||
+        message.startsWith("OpenList 里没有这个路径") ||
+        message.startsWith("索引扫描中断") ||
+        message.startsWith("请先填写")

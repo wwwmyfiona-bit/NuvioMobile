@@ -4,7 +4,6 @@ import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
-import com.nuvio.app.features.tmdb.buildTmdbUrl
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,13 +40,27 @@ enum class TmdbDiscoverSort(val key: String, val label: String) {
 
 data class TmdbDiscoverOption(val key: String, val label: String)
 
+data class TmdbPersonOption(val id: Int, val name: String)
+
 data class TmdbDiscoverState(
     val mediaType: TmdbDiscoverMediaType = TmdbDiscoverMediaType.Movie,
     val genreId: Int? = null,
+    val keywordLabel: String? = null,
+    val keywordId: Int? = null,
+    val keywordError: String? = null,
     val countryCode: String? = null,
     val languageCode: String? = null,
-    val year: Int? = null,
-    val minRating: Int? = null,
+    val yearFrom: Int? = null,
+    val yearTo: Int? = null,
+    val ratingFrom: Int? = null,
+    val ratingTo: Int? = null,
+    val tvStatus: Int? = null,
+    val runtimeMax: Int? = null,
+    val personId: Int? = null,
+    val personName: String? = null,
+    val personQuery: String = "",
+    val personOptions: List<TmdbPersonOption> = emptyList(),
+    val resolving: Boolean = false,
     val sort: TmdbDiscoverSort = TmdbDiscoverSort.Popularity,
     val items: List<MetaPreview> = emptyList(),
     val page: Int = 0,
@@ -58,6 +71,10 @@ data class TmdbDiscoverState(
 ) {
     val canLoadMore: Boolean
         get() = !isLoading && page in 1 until totalPages
+
+    /** A keyword label is chosen but its TMDB id is still being resolved. */
+    val isResolvingKeyword: Boolean
+        get() = resolving && keywordLabel != null && keywordId == null
 }
 
 internal object TmdbDiscoverOptions {
@@ -127,6 +144,28 @@ internal object TmdbDiscoverOptions {
         TmdbDiscoverOption("AU", "澳大利亚"),
         TmdbDiscoverOption("BR", "巴西"),
         TmdbDiscoverOption("MX", "墨西哥"),
+        TmdbDiscoverOption("AR", "阿根廷"),
+        TmdbDiscoverOption("TR", "土耳其"),
+        TmdbDiscoverOption("PL", "波兰"),
+        TmdbDiscoverOption("NL", "荷兰"),
+        TmdbDiscoverOption("SE", "瑞典"),
+        TmdbDiscoverOption("NO", "挪威"),
+        TmdbDiscoverOption("DK", "丹麦"),
+        TmdbDiscoverOption("FI", "芬兰"),
+        TmdbDiscoverOption("BE", "比利时"),
+        TmdbDiscoverOption("CH", "瑞士"),
+        TmdbDiscoverOption("AT", "奥地利"),
+        TmdbDiscoverOption("IE", "爱尔兰"),
+        TmdbDiscoverOption("IL", "以色列"),
+        TmdbDiscoverOption("IR", "伊朗"),
+        TmdbDiscoverOption("EG", "埃及"),
+        TmdbDiscoverOption("ZA", "南非"),
+        TmdbDiscoverOption("VN", "越南"),
+        TmdbDiscoverOption("SG", "新加坡"),
+        TmdbDiscoverOption("MY", "马来西亚"),
+        TmdbDiscoverOption("ID", "印度尼西亚"),
+        TmdbDiscoverOption("PH", "菲律宾"),
+        TmdbDiscoverOption("NZ", "新西兰"),
     )
 
     /** ISO 639-1 codes accepted by `with_original_language`. */
@@ -144,14 +183,50 @@ internal object TmdbDiscoverOptions {
         TmdbDiscoverOption("pt", "葡萄牙语"),
         TmdbDiscoverOption("hi", "印地语"),
         TmdbDiscoverOption("th", "泰语"),
+        TmdbDiscoverOption("vi", "越南语"),
+        TmdbDiscoverOption("id", "印尼语"),
+        TmdbDiscoverOption("tr", "土耳其语"),
+        TmdbDiscoverOption("ar", "阿拉伯语"),
     )
 
-    val ratings: List<TmdbDiscoverOption> = listOf(
+    /**
+     * 细分标签维度（TMDB keywords / `with_keywords`）。这些是标签名而不是猜出来的 id：选中后
+     * App 用 bebe 自己的 Key 调 `/search/keyword?query=<标签>` 解析出真实 id 再筛选，解析不到
+     * 就在界面上直接说明，不会假装筛出结果。
+     */
+    val keywordLabels: List<String> = listOf(
+        "武侠", "仙侠", "古装", "宫廷", "江湖", "谍战", "刑侦", "都市", "青春", "校园",
+        "职场", "医疗", "律政", "军旅", "年代", "民国", "末日", "丧尸", "怪兽", "超级英雄",
+        "公路", "治愈", "黑色幽默", "同性", "双性", "跨性别", "酷儿", "耽美", "百合",
+    )
+
+    val keywordOptions: List<TmdbDiscoverOption> =
+        listOf(all) + keywordLabels.map { TmdbDiscoverOption(it, it) }
+
+    val ratingsFrom: List<TmdbDiscoverOption> =
+        listOf(all) + (1..9).map { TmdbDiscoverOption(it.toString(), "$it 分以上") }
+
+    val ratingsTo: List<TmdbDiscoverOption> =
+        listOf(all) + (9 downTo 1).map { TmdbDiscoverOption(it.toString(), "$it 分以下") }
+
+    /** TMDB `with_status` for series: 0 Returning, 1 Planned, 2 In Production, 3 Ended, 4 Canceled. */
+    val tvStatuses: List<TmdbDiscoverOption> = listOf(
         all,
-        TmdbDiscoverOption("6", "6 分以上"),
-        TmdbDiscoverOption("7", "7 分以上"),
-        TmdbDiscoverOption("8", "8 分以上"),
-        TmdbDiscoverOption("9", "9 分以上"),
+        TmdbDiscoverOption("0", "连载中"),
+        TmdbDiscoverOption("1", "计划中"),
+        TmdbDiscoverOption("2", "制作中"),
+        TmdbDiscoverOption("3", "已完结"),
+        TmdbDiscoverOption("4", "已取消"),
+    )
+
+    /** Movie runtime ceiling in minutes (`with_runtime.lte`). */
+    val runtimes: List<TmdbDiscoverOption> = listOf(
+        all,
+        TmdbDiscoverOption("60", "60 分钟以内"),
+        TmdbDiscoverOption("90", "90 分钟以内"),
+        TmdbDiscoverOption("120", "120 分钟以内"),
+        TmdbDiscoverOption("150", "150 分钟以内"),
+        TmdbDiscoverOption("180", "180 分钟以内"),
     )
 
     val sorts: List<TmdbDiscoverOption> = TmdbDiscoverSort.entries.map {
@@ -190,23 +265,66 @@ internal fun buildTmdbDiscoverUrl(
         else -> state.sort.key
     }
     state.genreId?.let { query["with_genres"] = it.toString() }
+    state.keywordId?.let { query["with_keywords"] = it.toString() }
     state.countryCode?.let { query["with_origin_country"] = it }
     state.languageCode?.let { query["with_original_language"] = it }
-    state.year?.let { year ->
-        if (state.mediaType == TmdbDiscoverMediaType.Movie) {
-            query["primary_release_year"] = year.toString()
-        } else {
-            query["first_air_date_year"] = year.toString()
-        }
-    }
-    state.minRating?.let { rating ->
-        query["vote_average.gte"] = rating.toString()
+    state.personId?.let { query["with_people"] = it.toString() }
+    val dateField = if (state.mediaType == TmdbDiscoverMediaType.Movie) "primary_release_date" else "first_air_date"
+    state.yearFrom?.let { query["$dateField.gte"] = "$it-01-01" }
+    state.yearTo?.let { query["$dateField.lte"] = "$it-12-31" }
+    state.ratingFrom?.let { query["vote_average.gte"] = it.toString() }
+    state.ratingTo?.let { query["vote_average.lte"] = it.toString() }
+    if (state.ratingFrom != null || state.ratingTo != null) {
         query["vote_count.gte"] = "50"
+    }
+    if (state.mediaType == TmdbDiscoverMediaType.Tv) {
+        state.tvStatus?.let { query["with_status"] = it.toString() }
+    } else {
+        state.runtimeMax?.let { query["with_runtime.lte"] = it.toString() }
     }
     if (state.sort == TmdbDiscoverSort.Rating) {
         query["vote_count.gte"] = "200"
     }
-    return buildTmdbUrl(endpoint = endpoint, apiKey = apiKey, query = query)
+    return tmdbEncodedUrl(endpoint = endpoint, apiKey = apiKey, query = query)
+}
+
+/**
+ * TMDB v3 URL with percent-encoded values. `buildTmdbUrl` in TmdbService concatenates values
+ * verbatim, which is fine for ASCII but breaks a Chinese keyword or person name, so the search
+ * calls (`/search/keyword`, `/search/person`) go through this one.
+ */
+internal fun tmdbEncodedUrl(endpoint: String, apiKey: String, query: Map<String, String>): String {
+    val params = linkedMapOf("api_key" to apiKey)
+    query.forEach { (key, value) ->
+        if (value.isNotBlank()) params[key] = value
+    }
+    return buildString {
+        append("https://api.themoviedb.org/3/")
+        append(endpoint.removePrefix("/"))
+        if (params.isNotEmpty()) {
+            append("?")
+            append(
+                params.entries.joinToString("&") { (key, value) ->
+                    "$key=" + encodeTmdbValue(value)
+                },
+            )
+        }
+    }
+}
+
+internal fun encodeTmdbValue(value: String): String {
+    val hex = "0123456789ABCDEF"
+    val out = StringBuilder()
+    for (byte in value.encodeToByteArray()) {
+        val code = byte.toInt() and 0xFF
+        val ch = code.toChar()
+        if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+            out.append(ch)
+        } else {
+            out.append('%').append(hex[code shr 4]).append(hex[code and 0xF])
+        }
+    }
+    return out.toString()
 }
 
 object TmdbDiscoverRepository {
@@ -225,7 +343,8 @@ object TmdbDiscoverRepository {
         reload()
     }
 
-    fun setMediaType(value: TmdbDiscoverMediaType) = update { it.copy(mediaType = value, genreId = null) }
+    fun setMediaType(value: TmdbDiscoverMediaType) =
+        update { it.copy(mediaType = value, genreId = null, tvStatus = null, runtimeMax = null) }
 
     fun setGenre(id: Int?) = update { it.copy(genreId = id) }
 
@@ -233,11 +352,108 @@ object TmdbDiscoverRepository {
 
     fun setLanguage(code: String?) = update { it.copy(languageCode = code) }
 
-    fun setYear(year: Int?) = update { it.copy(year = year) }
+    fun setYearFrom(year: Int?) = update { it.copy(yearFrom = year) }
 
-    fun setMinRating(rating: Int?) = update { it.copy(minRating = rating) }
+    fun setYearTo(year: Int?) = update { it.copy(yearTo = year) }
+
+    fun setRatingFrom(rating: Int?) = update { it.copy(ratingFrom = rating) }
+
+    fun setRatingTo(rating: Int?) = update { it.copy(ratingTo = rating) }
+
+    fun setTvStatus(status: Int?) = update { it.copy(tvStatus = status) }
+
+    fun setRuntimeMax(minutes: Int?) = update { it.copy(runtimeMax = minutes) }
 
     fun setSort(sort: TmdbDiscoverSort) = update { it.copy(sort = sort) }
+
+    fun setPersonQuery(value: String) {
+        _state.value = _state.value.copy(personQuery = value)
+    }
+
+    fun clearPerson() =
+        update { it.copy(personId = null, personName = null, personOptions = emptyList(), personQuery = "") }
+
+    fun setPerson(option: TmdbPersonOption?) =
+        update { it.copy(personId = option?.id, personName = option?.name, personOptions = emptyList(), personQuery = "") }
+
+    /**
+     * Resolves a keyword label to a TMDB keyword id (`/search/keyword`) and reloads. A blank label
+     * clears the keyword. When TMDB has no match the label is dropped and
+     * [TmdbDiscoverState.keywordError] says so — the filter is never left pointing at an id that
+     * does not exist.
+     */
+    fun setKeyword(label: String?) {
+        val trimmed = label?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            update { it.copy(keywordLabel = null, keywordId = null, keywordError = null) }
+            return
+        }
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().trim()
+        _state.value = _state.value.copy(
+            keywordLabel = trimmed,
+            keywordId = null,
+            keywordError = null,
+            resolving = true,
+            items = emptyList(),
+            page = 0,
+            totalPages = 0,
+            error = null,
+        )
+        if (apiKey.isEmpty()) {
+            _state.value = _state.value.copy(resolving = false, apiKeyMissing = true)
+            return
+        }
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            val resolved = runCatching { resolveKeyword(trimmed, apiKey) }.getOrNull()
+            if (resolved == null) {
+                _state.value = _state.value.copy(
+                    resolving = false,
+                    keywordId = null,
+                    keywordLabel = null,
+                    keywordError = "TMDB 没有“$trimmed”这个关键词，换成别的词或标签试试。",
+                )
+                return@launch
+            }
+            _state.value = _state.value.copy(
+                resolving = false,
+                keywordId = resolved.first,
+                keywordLabel = resolved.second,
+                keywordError = null,
+            )
+            reload()
+        }
+    }
+
+    /** Looks up cast/crew by name so the picker can offer real people for `with_people`. */
+    fun searchPerson() {
+        val query = _state.value.personQuery.trim()
+        if (query.isEmpty()) return
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().trim()
+        if (apiKey.isEmpty()) {
+            _state.value = _state.value.copy(apiKeyMissing = true)
+            return
+        }
+        loadJob?.cancel()
+        _state.value = _state.value.copy(resolving = true)
+        loadJob = scope.launch {
+            val options = runCatching { searchPeople(query, apiKey) }.getOrDefault(emptyList())
+            _state.value = _state.value.copy(resolving = false, personOptions = options)
+        }
+    }
+
+    private suspend fun resolveKeyword(label: String, apiKey: String): Pair<Int, String>? {
+        val url = tmdbEncodedUrl("search/keyword", apiKey, mapOf("query" to label))
+        val payload = json.decodeFromString<TmdbKeywordSearchResponse>(httpGetText(url))
+        val hit = payload.results.firstOrNull() ?: return null
+        return hit.id to hit.name
+    }
+
+    private suspend fun searchPeople(query: String, apiKey: String): List<TmdbPersonOption> {
+        val url = tmdbEncodedUrl("search/person", apiKey, mapOf("query" to query, "include_adult" to "false"))
+        val payload = json.decodeFromString<TmdbPersonSearchResponse>(httpGetText(url))
+        return payload.results.take(8).map { TmdbPersonOption(it.id, it.name) }
+    }
 
     private fun update(transform: (TmdbDiscoverState) -> TmdbDiscoverState) {
         val next = transform(_state.value)
@@ -343,6 +559,28 @@ private data class TmdbDiscoverItem(
     @SerialName("vote_average") val voteAverage: Double? = null,
     @SerialName("vote_count") val voteCount: Int? = null,
     @SerialName("original_language") val originalLanguage: String? = null,
+)
+
+@Serializable
+private data class TmdbKeywordSearchResponse(
+    val results: List<TmdbKeywordHit> = emptyList(),
+)
+
+@Serializable
+private data class TmdbKeywordHit(
+    val id: Int = 0,
+    val name: String = "",
+)
+
+@Serializable
+private data class TmdbPersonSearchResponse(
+    val results: List<TmdbPersonHit> = emptyList(),
+)
+
+@Serializable
+private data class TmdbPersonHit(
+    val id: Int = 0,
+    val name: String = "",
 )
 
 private fun TmdbDiscoverItem.toMetaPreview(mediaType: TmdbDiscoverMediaType): MetaPreview {

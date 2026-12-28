@@ -55,7 +55,9 @@ internal class Nuvio115StreamSource(
                 addonId = addonId,
                 streams = streams,
                 isLoading = false,
-                error = if (streams.isEmpty()) failure ?: "115 未索引到该标题" else null,
+                // Shown in the player's stream list when this group has nothing, so it says why:
+                // a scan that could not reach OpenList or was refused is not "not indexed".
+                error = if (streams.isEmpty()) failure ?: Nuvio115Streams.explainMiss(mediaKey) else null,
             ),
         )
     }
@@ -89,11 +91,21 @@ internal class Nuvio115StreamSource(
 }
 
 internal object Nuvio115Streams {
+    /**
+     * Streams for one title from the on-device index. A miss triggers a scan right away (forced:
+     * the user just opened this title, so the 30 s throttle must not turn the click into a miss)
+     * and the index is read again. Scan failures propagate as [Nuvio115Error].
+     */
     suspend fun build(settings: Nuvio115Settings, mediaKey: String): List<StreamItem> {
         var entries = Nuvio115Index.entriesFor(mediaKey)
         if (entries.isEmpty()) {
-            // A miss scans synchronously so the same click can return the new source; 30s throttle.
-            Nuvio115Scanner.scanIfDue(settings)
+            // An empty index means the first click after the token was saved: scan right away.
+            // A populated index keeps the 30 s throttle, since a scan that just ran already walked
+            // the whole library and this title genuinely is not in it.
+            val wasEmpty = Nuvio115Index.keyCount() == 0
+            Nuvio115Scanner.clearLastError()
+            Nuvio115Scanner.scanIfDue(settings, force = wasEmpty)
+            Nuvio115Scanner.lastError?.let { throw it }
             entries = Nuvio115Index.entriesFor(mediaKey)
         }
         if (entries.isEmpty()) return emptyList()
@@ -101,8 +113,30 @@ internal object Nuvio115Streams {
         return streams.sortedByDescending { it.behaviorHints.videoSize ?: 0L }
     }
 
+    /**
+     * Why this title has no 115 source, in the user's terms. A fresh scan that failed or saw no
+     * video is reported from its outcome; otherwise the title simply is not in the index.
+     */
+    fun explainMiss(mediaKey: String): String {
+        val summary = Nuvio115Scanner.lastSummary
+            ?: return "115 本地源：该标题不在索引里（点“扫描 115 索引”可刷新）"
+        if (summary.videoFiles == 0) {
+            return "115 本地源：扫描到 /115/movies 下没有视频文件（确认 OpenList 已启动、115 挂载目录名正确）"
+        }
+        val title = mediaKey.substringBefore(':')
+        return "115 本地源：已扫描 ${summary.videoFiles} 个视频，未找到 $title 对应的文件" +
+            (if (summary.pendingFiles > 0) "（另有 ${summary.pendingFiles} 个文件待确认）" else "")
+    }
+
     private suspend fun Nuvio115Entry.toStreamItem(settings: Nuvio115Settings): StreamItem? {
-        val info = runCatching { Nuvio115Client.fileInfo(settings, path) }.getOrNull() ?: return null
+        // One file whose fs/get fails (vanished since the scan, upstream hiccup) is skipped; the
+        // other versions of this title still play. Reachability/token errors were already raised
+        // by the scan or will be by the first entry, so the user still sees the real cause.
+        val info = try {
+            Nuvio115Client.fileInfo(settings, path)
+        } catch (error: Nuvio115Error.PathMissing) {
+            null
+        } ?: return null
         val url = Nuvio115Client.downloadUrl(settings, path, info.sign)
         val size = if (info.size > 0) info.size else 0L
         val sizeText = humanSize(size)

@@ -1,6 +1,7 @@
 package com.nuvio.app.features.local115
 
 import com.nuvio.app.core.time.EpisodeReleaseDatePlatform
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -31,6 +32,39 @@ internal data class Nuvio115Pending(
     val reason: String = "",
     val candidates: List<String> = emptyList(),
 )
+
+/** Counts from the last scan, shown next to the index size so an empty index is explained. */
+data class Nuvio115ScanSummary(
+    val videoFiles: Int,
+    val subtitleFiles: Int,
+    val indexedKeys: Int,
+    val pendingFiles: Int,
+    val unparseable: Int,
+    val lookupFailed: Int,
+    val ambiguous: Int,
+    val folderWarnings: List<String> = emptyList(),
+) {
+    /** One line for the settings card: what the scan saw and where the files went. */
+    fun describe(): String = buildString {
+        append("扫描到 $videoFiles 个视频、$subtitleFiles 个字幕文件")
+        if (videoFiles == 0) {
+            append("。/115/movies 下没有视频：请确认 OpenList 里 115 挂载的目录名就是 115/movies")
+        } else {
+            append("；索引 $indexedKeys 个条目")
+            if (pendingFiles > 0) {
+                append("，待确认 $pendingFiles 个")
+                val parts = listOfNotNull(
+                    "无法识别文件名 $unparseable".takeIf { unparseable > 0 },
+                    "IMDb 查询失败 $lookupFailed（检查网络）".takeIf { lookupFailed > 0 },
+                    "匹配到多个候选 $ambiguous".takeIf { ambiguous > 0 },
+                )
+                if (parts.isNotEmpty()) append("（${parts.joinToString("、")}）")
+            }
+            append("。")
+        }
+        if (folderWarnings.isNotEmpty()) append(" 有 ${folderWarnings.size} 个子目录无法读取（${folderWarnings.take(3).joinToString("；")}）")
+    }
+}
 
 /** The on-device index, keyed by IMDb id (`tt1234567`) or IMDb id + season + episode (`tt1234567:1:2`). */
 internal object Nuvio115Index {
@@ -92,15 +126,29 @@ internal object Nuvio115Scanner {
 
     private val mutex = Mutex()
 
-    /** Last scan failure, so the settings card can show why the index stayed empty. */
-    var lastError: String? = null
+    /** Last scan failure, classified, so the settings card can say what is wrong. */
+    @Volatile
+    var lastError: Nuvio115Error? = null
         private set
+
+    /** Last scan outcome: file counts, so "0 indexed" comes with an explanation. */
+    @Volatile
+    var lastSummary: Nuvio115ScanSummary? = null
+        private set
+
+    /** True while a scan is running, so the UI can show progress instead of a frozen count. */
+    val isScanning: Boolean get() = mutex.isLocked
 
     fun clearLastError() {
         lastError = null
     }
 
-    /** Scans at most once per 30 seconds unless [force]. Returns the number of index keys. */
+    /**
+     * Scans at most once per 30 seconds unless [force]. Returns the index size.
+     *
+     * Failures are not swallowed: [lastError] is set to the classified cause (unreachable address,
+     * wrong token, missing path, ...) and the existing index is left untouched.
+     */
     suspend fun scanIfDue(settings: Nuvio115Settings, force: Boolean = false): Int {
         val now = EpisodeReleaseDatePlatform.nowEpochMs()
         if (!force && now - Nuvio115Storage.loadLastScanMs() < SCAN_THROTTLE_MS) return Nuvio115Index.keyCount()
@@ -114,16 +162,22 @@ internal object Nuvio115Scanner {
             runCatching { scan(settings) }.fold(
                 onSuccess = { it },
                 onFailure = { error ->
-                    lastError = error.message ?: error::class.simpleName ?: "scan failed"
+                    lastError = error.asNuvio115Error()
                     Nuvio115Index.keyCount()
                 },
             )
         }
     }
 
+    private fun Throwable.asNuvio115Error(): Nuvio115Error =
+        this as? Nuvio115Error ?: Nuvio115Error.Upstream("索引扫描中断：${message ?: javaClass.simpleName}")
+
     private suspend fun scan(settings: Nuvio115Settings): Int {
         val files = mutableListOf<OpenListFile>()
-        walk(settings, ROOT, 0, files)
+        val warnings = mutableListOf<String>()
+        // The root listing is the reachability + token + path check: if it fails, stop right there
+        // so the user sees one precise reason instead of an empty walk that "found nothing".
+        walk(settings, ROOT, 0, files, warnings)
         val videos = files.filter { it.name.extension() in VIDEO_EXT }
         val subs = files.filter { it.name.extension() in SUB_EXT }
 
@@ -192,6 +246,16 @@ internal object Nuvio115Scanner {
             .filterValues { it.isNotEmpty() }
         Nuvio115Index.save(cleaned)
         Nuvio115Index.savePending(pending)
+        lastSummary = Nuvio115ScanSummary(
+            videoFiles = videos.size,
+            subtitleFiles = subs.size,
+            indexedKeys = cleaned.size,
+            pendingFiles = pending.size,
+            unparseable = pending.count { it.reason == "unparseable filename" },
+            lookupFailed = pending.count { it.reason.startsWith("lookup failed") },
+            ambiguous = pending.count { it.reason == "ambiguous" },
+            folderWarnings = warnings.toList(),
+        )
         return cleaned.size
     }
 
@@ -200,11 +264,20 @@ internal object Nuvio115Scanner {
         path: String,
         depth: Int,
         out: MutableList<OpenListFile>,
+        warnings: MutableList<String> = mutableListOf(),
     ) {
-        val items = runCatching { Nuvio115Client.list(settings, path) }.getOrElse { emptyList() }
+        val items = try {
+            Nuvio115Client.list(settings, path)
+        } catch (error: Nuvio115Error) {
+            // The root is the real target: its failure is the scan's failure. A sub-folder that
+            // cannot be listed only costs itself, so the rest of the library still indexes.
+            if (depth == 0) throw error
+            warnings += "${path.substringAfterLast('/')}: ${error.message}"
+            emptyList()
+        }
         for (item in items) {
             if (item.isDir) {
-                if (depth < MAX_DEPTH) walk(settings, item.path, depth + 1, out)
+                if (depth < MAX_DEPTH) walk(settings, item.path, depth + 1, out, warnings)
             } else {
                 val ext = item.name.extension()
                 if (ext in VIDEO_EXT || ext in SUB_EXT) out += item

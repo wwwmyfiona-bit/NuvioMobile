@@ -1,7 +1,8 @@
 package com.nuvio.app.features.local115
 
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
-import com.nuvio.app.features.addons.httpPostJsonWithHeaders
+import com.nuvio.app.features.addons.httpRequestRaw
+import java.io.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -32,7 +33,14 @@ internal data class ImdbCandidate(
     val kind: String?,
 )
 
-/** OpenList REST calls (fs/list, fs/get) and the public IMDb suggestion lookup used by the indexer. */
+/**
+ * OpenList REST calls (fs/list, fs/get) and the public IMDb suggestion lookup used by the indexer.
+ *
+ * The OpenList calls go through [httpRequestRaw] so the HTTP status and the JSON body are both
+ * kept: a 401 means the token is wrong, a refused connection means the app is not reachable, and
+ * `code=500 "object not found"` means the path is missing. Each case raises its own
+ * [Nuvio115Error] subclass; nothing here returns an empty list on failure.
+ */
 internal object Nuvio115Client {
     private val json = Json { ignoreUnknownKeys = true }
     private const val HEX = "0123456789ABCDEF"
@@ -42,16 +50,53 @@ internal object Nuvio115Client {
         return if (token.isEmpty()) emptyMap() else mapOf("Authorization" to token)
     }
 
+    private fun postHeaders(settings: Nuvio115Settings): Map<String, String> =
+        mapOf(
+            "Accept" to "application/json",
+            "Content-Type" to "application/json",
+        ) + authHeaders(settings)
+
+    /** One POST to OpenList, classified on failure. Never returns a non-200 reply as data. */
+    private suspend fun post(settings: Nuvio115Settings, endpoint: String, body: String, path: String): JsonObject {
+        val response = try {
+            httpRequestRaw(
+                method = "POST",
+                url = settings.normalizedBaseUrl + endpoint,
+                headers = postHeaders(settings),
+                body = body,
+                followRedirects = false,
+            )
+        } catch (error: IOException) {
+            throw Nuvio115Error.fromTransport(error)
+        }
+        val root = runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()
+        val code = root?.get("code")?.jsonPrimitive?.intOrNull
+        val message = root?.get("message")?.jsonPrimitive?.contentOrNullSafe()
+        if (response.status !in 200..299) {
+            // OpenList puts its own code/message in the body even on 401/403; keep it for the message.
+            throw Nuvio115Error.fromResponse(
+                httpStatus = response.status,
+                code = code,
+                apiMessage = message,
+                path = path,
+            )
+        }
+        val parsed = root ?: throw Nuvio115Error.Upstream("OpenList $path 返回的不是 JSON")
+        if (code == null || code != 200) {
+            throw Nuvio115Error.fromResponse(
+                httpStatus = response.status,
+                code = code,
+                apiMessage = message,
+                path = path,
+            )
+        }
+        return parsed
+    }
+
+    /** Lists one directory. A missing directory raises [Nuvio115Error.PathMissing]. */
     suspend fun list(settings: Nuvio115Settings, path: String): List<OpenListFile> {
         val body = "{\"path\":${JsonPrimitive(path)},\"password\":\"\",\"page\":1,\"per_page\":500,\"refresh\":true}"
-        val text = httpPostJsonWithHeaders(
-            url = settings.normalizedBaseUrl + "/api/fs/list",
-            body = body,
-            headers = authHeaders(settings),
-        )
-        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return emptyList()
-        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
-        if (code != 200) error("OpenList fs/list $path code=$code")
+        val root = post(settings, endpoint = "/api/fs/list", body = body, path = path)
         val content = (root["data"] as? JsonObject)?.get("content") as? JsonArray ?: return emptyList()
         return content.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
@@ -67,14 +112,7 @@ internal object Nuvio115Client {
 
     suspend fun fileInfo(settings: Nuvio115Settings, path: String): OpenListSign? {
         val body = "{\"path\":${JsonPrimitive(path)},\"password\":\"\"}"
-        val text = httpPostJsonWithHeaders(
-            url = settings.normalizedBaseUrl + "/api/fs/get",
-            body = body,
-            headers = authHeaders(settings),
-        )
-        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
-        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
-        if (code != 200) return null
+        val root = post(settings, endpoint = "/api/fs/get", body = body, path = path)
         val data = root["data"] as? JsonObject ?: return null
         return OpenListSign(
             sign = data["sign"]?.jsonPrimitive?.contentOrNullSafe().orEmpty(),
@@ -83,11 +121,20 @@ internal object Nuvio115Client {
         )
     }
 
-    /** Direct-download URL for a file inside the OpenList mount. */
+    /**
+     * Direct-download URL for a file inside the OpenList mount. The path keeps its slashes
+     * (`/115/movies/a b.mkv` -> `/d/115/movies/a%20b.mkv`) exactly like the working Termux
+     * nuvio115 service does (`urllib.parse.quote` leaves `/` alone); encoding them to %2F makes
+     * OpenList's `/d/*path` route miss, which is why playback failed.
+     */
     fun downloadUrl(settings: Nuvio115Settings, path: String, sign: String): String {
-        val base = settings.normalizedBaseUrl + "/d" + encodeUrlComponent(path)
+        val base = settings.normalizedBaseUrl + "/d" + encodePath(path)
         return if (sign.isBlank()) base else "$base?sign=" + encodeUrlComponent(sign)
     }
+
+    /** Percent-encodes each path segment but keeps `/` separators intact. */
+    internal fun encodePath(path: String): String =
+        path.split('/').joinToString("/") { segment -> encodeUrlComponent(segment) }
 
     /** IMDb's public suggestion endpoint. Returns [] for an empty or non-ASCII query. */
     suspend fun imdbSuggest(title: String): List<ImdbCandidate> {
