@@ -1,6 +1,7 @@
 package com.nuvio.app.features.local115
 
 import com.nuvio.app.features.addons.httpGetText
+import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.search.tmdbEncodedUrl
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamBehaviorHints
@@ -14,6 +15,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** Source id and name of the built-in 115 group, shown among the addon groups. */
 const val BUILT_IN_LOCAL115_GROUP_ID = "builtin:local115"
@@ -175,7 +180,16 @@ internal object Nuvio115Streams {
             val imdbId = resolveImdbId(videoId, type)
             if (imdbId != null) {
                 val key = seriesKey(imdbId, type, season, episode)
-                if (key != null) entries = Nuvio115Index.entriesFor(key)
+                if (key != null) {
+                    entries = Nuvio115Index.entriesFor(key)
+                    // 多源绑定：tmdb 条目命中本地索引时回填 tmdbId（幂等）。
+                    if (entries.isNotEmpty()) {
+                        videoId.substringAfter(':').trim().toIntOrNull()?.let { tmdbId ->
+                            Nuvio115Index.bindTmdb(key, tmdbId)
+                        }
+                        bindBangumi(key, title)
+                    }
+                }
             }
         }
         if (entries.isEmpty() && !title.isNullOrBlank()) {
@@ -200,6 +214,33 @@ internal object Nuvio115Streams {
             season != null && episode != null -> "$imdbId:$season:$episode"
             else -> null
         }
+
+    /**
+     * 动漫绑 Bangumi：api.bgm.tv 公开搜索接口（无需 Key，需 UA 标识）。按标题搜索取第一条，
+     * 回填 bgmId 与日文名进 aliases。失败静默，不打断播放。
+     */
+    private suspend fun bindBangumi(key: String, title: String?) {
+        val cleanTitle = title?.trim().takeUnless { it.isNullOrBlank() } ?: return
+        runCatching {
+            val url = "https://api.bgm.tv/search/subject/" + encodeTmdbValue(cleanTitle) + "?max_results=3"
+            val response = httpRequestRaw(
+                method = "GET",
+                url = url,
+                headers = mapOf(
+                    "User-Agent" to "nuvio-personal/1.0 (bebe personal build)",
+                    "Accept" to "application/json",
+                ),
+                body = "",
+            )
+            if (response.status != 200) return
+            val root = json.parseToJsonElement(response.body).jsonObject
+            val list = root["list"]?.jsonArray ?: return
+            val first = list.firstOrNull()?.jsonObject ?: return
+            val bgmId = first["id"]?.jsonPrimitive?.intOrNull ?: return
+            val name = first["name"]?.jsonPrimitive?.content ?: return
+            Nuvio115Index.bindBangumi(key, cleanTitle, bgmId, name)
+        }
+    }
 
     /**
      * `tmdb:123` -> the IMDb id TMDB keeps for that title (`/movie|tv/{id}/external_ids`), using

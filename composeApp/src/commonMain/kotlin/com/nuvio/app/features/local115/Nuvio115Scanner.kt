@@ -21,6 +21,16 @@ internal data class Nuvio115Entry(
     val path: String,
     val title: String = "",
     val subs: List<Nuvio115Sub> = emptyList(),
+    /** 自有条目编号：迁移时按路径稳定生成，重复迁移不变化。 */
+    val entryId: String = "",
+    /** 动漫/剧集按季拆条目用的季号（标题/文件名解析，取不到为 null）。 */
+    val season: Int? = null,
+    /** 多源元数据绑定：TMDB（播放时从 tmdb: id 解析回填）、Bangumi（动漫搜索绑定）。 */
+    val tmdbId: Int? = null,
+    val bgmId: Int? = null,
+    /** 豆瓣评分无公开接口，字段预留，恒为 null（不编造）。 */
+    val doubanRating: String? = null,
+    val aliases: List<String> = emptyList(),
 )
 
 @Serializable
@@ -81,6 +91,80 @@ internal object Nuvio115Index {
     }
 
     fun entriesFor(mediaKey: String): List<Nuvio115Entry> = load()[mediaKey].orEmpty()
+
+    /**
+     * 索引迁移：给旧条目补 entryId（按路径稳定生成）与 season（标题解析），重复执行幂等；
+     * 迁移失败不破坏原索引（返回 false，由调用方明示）。现有 100 条的 tt 绑定与路径不变。
+     */
+    fun migrate(): Boolean {
+        val index = load()
+        if (index.isEmpty()) return true
+        var changed = false
+        val migrated = index.mapValues { (_, entries) ->
+            entries.map { entry ->
+                var next = entry
+                if (next.entryId.isBlank()) {
+                    next = next.copy(entryId = "p" + kotlin.math.abs(next.path.hashCode()).toString(16))
+                    changed = true
+                }
+                val parsedSeason = parseSeasonFromTitle(next.title) ?: parseSeasonFromTitle(next.path)
+                if (parsedSeason != null && next.season != parsedSeason) {
+                    next = next.copy(season = parsedSeason)
+                    changed = true
+                }
+                next
+            }
+        }
+        if (!changed) return true
+        return runCatching {
+            save(migrated)
+            true
+        }.getOrElse { false }
+    }
+
+    /** 按季拆条目：返回 季号 -> 条目列表（无季号条目归到 null 季）。 */
+    fun seasonsFor(mediaKey: String): Map<Int?, List<Nuvio115Entry>> =
+        entriesFor(mediaKey).groupBy { it.season }
+
+    /** 播放命中 tmdb 条目时回填绑定（幂等，只在新值非空时写入）。 */
+    fun bindTmdb(mediaKey: String, tmdbId: Int): Boolean {
+        val index = load()
+        val entries = index[mediaKey].orEmpty()
+        if (entries.isEmpty()) return false
+        if (entries.all { it.tmdbId == tmdbId }) return true
+        val updated = entries.map { if (it.tmdbId == null) it.copy(tmdbId = tmdbId) else it }
+        return runCatching { save(index + (mediaKey to updated)); true }.getOrElse { false }
+    }
+
+    /** 动漫绑 Bangumi（api.bgm.tv 公开搜索接口，无需 Key；失败返回 false 不中断）。 */
+    fun bindBangumi(mediaKey: String, title: String, bgmId: Int, bgmName: String): Boolean {
+        val index = load()
+        val entries = index[mediaKey].orEmpty()
+        if (entries.isEmpty()) return false
+        val updated = entries.map { entry ->
+            if (entry.bgmId == null) {
+                entry.copy(bgmId = bgmId, aliases = (entry.aliases + bgmName).distinct())
+            } else {
+                entry
+            }
+        }
+        return runCatching { save(index + (mediaKey to updated)); true }.getOrElse { false }
+    }
+
+    private fun parseSeasonFromTitle(text: String): Int? {
+        Regex("第\\s*([0-9一二三四五六七八九十]+)\\s*[季部]").find(text)?.let { match ->
+            val token = match.groupValues[1]
+            val cn = mapOf("一" to 1, "二" to 2, "三" to 3, "四" to 4, "五" to 5, "六" to 6, "七" to 7, "八" to 8, "九" to 9)
+            return when {
+                token.all { it.isDigit() } -> token.toInt()
+                token.length == 1 && token in cn -> cn[token]
+                token == "十" -> 10
+                else -> null
+            }
+        }
+        Regex("(?<![0-9a-zA-Z])[Ss](\\d{1,2})(?![0-9])").find(text)?.let { return it.groupValues[1].toIntOrNull() }
+        return null
+    }
 
     fun keyCount(): Int = load().size
 

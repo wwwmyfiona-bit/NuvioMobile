@@ -44,6 +44,8 @@ object Nuvio115SettingsRepository {
             token = Nuvio115Storage.loadToken().orEmpty(),
             enabled = Nuvio115Storage.loadEnabled(),
         )
+        // 索引迁移：旧条目补 entryId/season，幂等；失败不阻塞设置页（索引照常可读）。
+        Nuvio115Index.migrate()
     }
 
     fun setBaseUrl(value: String) {

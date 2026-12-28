@@ -50,6 +50,8 @@ internal object Nuvio115Client {
         return if (token.isEmpty()) emptyMap() else mapOf("Authorization" to token)
     }
 
+    internal fun tokenHeaders(settings: Nuvio115Settings): Map<String, String> = authHeaders(settings)
+
     private fun postHeaders(settings: Nuvio115Settings): Map<String, String> =
         mapOf(
             "Accept" to "application/json",
