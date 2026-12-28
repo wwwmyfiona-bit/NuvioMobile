@@ -124,8 +124,10 @@ internal object Nuvio115Client {
     /**
      * Direct-download URL for a file inside the OpenList mount. The path keeps its slashes
      * (`/115/movies/a b.mkv` -> `/d/115/movies/a%20b.mkv`) exactly like the working Termux
-     * nuvio115 service does (`urllib.parse.quote` leaves `/` alone); encoding them to %2F makes
-     * OpenList's `/d/*path` route miss, which is why playback failed.
+     * nuvio115 service does (`urllib.parse.quote` leaves `/` alone); encoding them to %2F made
+     * OpenList's wildcard `/d/` route miss, which is why playback failed.
+     * (Written without a slash-star on purpose: Kotlin block comments nest, so a slash-star in
+     * this KDoc would open a nested comment and swallow the rest of the file.)
      */
     fun downloadUrl(settings: Nuvio115Settings, path: String, sign: String): String {
         val base = settings.normalizedBaseUrl + "/d" + encodePath(path)
