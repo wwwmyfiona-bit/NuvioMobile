@@ -77,6 +77,7 @@ internal fun DlnaCastDialog(
                 var selected by remember { mutableStateOf<DlnaRenderer?>(null) }
                 var positionSeconds by remember { mutableStateOf<Long?>(null) }
                 var durationSeconds by remember { mutableStateOf<Long?>(null) }
+                var preferredName by remember { mutableStateOf<String?>(null) }
                 val scope = rememberCoroutineScope()
 
                 LaunchedEffect(Unit) {
@@ -88,11 +89,25 @@ internal fun DlnaCastDialog(
                     status = "正在发现局域网渲染器（SSDP，最多 5 秒）…"
                     val found = DlnaPlatform.discover(timeoutMs = 5000)
                     discovering = false
-                    renderers = found
-                    status = if (found.isEmpty()) {
-                        "未发现 DLNA 渲染器：确认电视与手机在同一局域网、电视的 DLNA/多屏互动已开启"
-                    } else {
-                        "发现 ${found.size} 台渲染器，选一台推流"
+                    // 记住上次成功推流的渲染器；没有记录时默认创维（bebe 的电视）
+                    val lastUsed = DlnaCastPrefs.loadLastRendererName()
+                    preferredName = lastUsed
+                        ?: found.firstOrNull {
+                            it.friendlyName.contains("创维") || it.friendlyName.contains("Skyworth") ||
+                                it.friendlyName.contains("Q53")
+                        }?.friendlyName
+                    // 上次使用/默认的排最前
+                    renderers = if (preferredName == null) found else
+                        found.sortedByDescending { it.friendlyName == preferredName }
+                    status = when {
+                        found.isEmpty() ->
+                            "未发现 DLNA 渲染器：确认电视与手机在同一局域网、电视的 DLNA/多屏互动已开启"
+                        else -> {
+                            val tag = preferredName?.let { name ->
+                                if (name == lastUsed) "，上次使用「$name」" else "，默认「$name」"
+                            } ?: ""
+                            "发现 ${found.size} 台渲染器，选一台推流$tag"
+                        }
                     }
                 }
 
@@ -112,7 +127,8 @@ internal fun DlnaCastDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = renderer.friendlyName,
+                                            text = renderer.friendlyName +
+                                                if (renderer.friendlyName == preferredName) "（上次使用/默认）" else "",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.nuvio.colors.textPrimary,
                                             modifier = Modifier.weight(1f),
@@ -168,11 +184,18 @@ internal fun DlnaCastDialog(
                                                             title = mediaTitle ?: url.substringAfterLast('/'),
                                                             subtitleUrl = subtitleUrl,
                                                         )
-                                                        if (error == null) {
+                                                        // error 为 null=纯成功；非「推流失败」前缀=推流成功但带探测提示，仍要 Play
+                                                        val castFailed = error != null && error.startsWith("推流失败")
+                                                        if (!castFailed) {
                                                             val playError = DlnaPlatform.transportCommand(renderer.controlUrl, "Play")
+                                                            val parts = listOfNotNull(
+                                                                error, // 推流已发送；探测提示（如中继改写说明）
+                                                                playError?.let { "播放：$it" },
+                                                            )
                                                             status = "已推流到「${renderer.friendlyName}」" +
-                                                                (playError?.let { "；$it" } ?: "，开始播放")
+                                                                (if (parts.isEmpty()) "，开始播放" else "；" + parts.joinToString("；"))
                                                             selected = renderer
+                                                            DlnaCastPrefs.saveLastRendererName(renderer.friendlyName)
                                                         } else {
                                                             status = error
                                                         }
@@ -235,7 +258,8 @@ internal fun DlnaCastDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "推流地址走 OpenList /p 代理（115 CDN 直链 403 已实证）；真机播放效果待实测。",
+                    text = "推流地址回环(127.0.0.1)自动改写为手机局域网 IP：OpenList(5244) 局域网可达直连 /p，" +
+                        "否则走 nuvio115 7001 中继 /relay/p（不放开 5244）；失败时明示 HTTP 状态与 SOAP fault。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

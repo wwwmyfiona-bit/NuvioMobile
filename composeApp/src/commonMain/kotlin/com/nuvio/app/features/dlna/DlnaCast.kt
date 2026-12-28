@@ -20,6 +20,12 @@ data class DlnaCastState(
     val error: String? = null,
 )
 
+/** 记住上次成功推流的渲染器名（真机默认创维）。 */
+internal expect object DlnaCastPrefs {
+    fun loadLastRendererName(): String?
+    fun saveLastRendererName(value: String)
+}
+
 expect object DlnaPlatform {
     /** SSDP 发现局域网内的 MediaRenderer（ST: urn:schemas-upnp-org:device:MediaRenderer:1）。 */
     suspend fun discover(timeoutMs: Long): List<DlnaRenderer>
