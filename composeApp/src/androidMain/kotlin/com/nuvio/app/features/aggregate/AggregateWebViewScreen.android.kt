@@ -2,6 +2,7 @@ package com.nuvio.app.features.aggregate
 
 import android.content.Intent
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings

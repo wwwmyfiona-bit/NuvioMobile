@@ -428,6 +428,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             resizeMode = resizeMode,
             isLocked = playerControlsLocked,
             useLegacyLayout = playerSettingsUiState.useLegacyPlayerLayout,
+            onCastClick = { showCastDialog = true },
             showRemainingTime = showRemainingTime,
             onRuntimeClick = { showRemainingTime = !showRemainingTime },
             releaseInfo = metaUiState.meta?.takeIf { it.id == parentMetaId }?.releaseInfo,
@@ -771,7 +772,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
             fileIdx = activeStream?.p2pFileIdx ?: activeTorrentFileIdx,
             filename = activeSourceFilename,
         ),
-        onCastClick = { showCastDialog = true },
         onSourceFilterSelected = PlayerStreamsRepository::selectSourceFilter,
         onSourceStreamSelected = { stream -> switchToSource(stream) },
         onReloadSources = {
