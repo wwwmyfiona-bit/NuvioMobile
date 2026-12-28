@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioDropdownChip
 import com.nuvio.app.core.ui.NuvioDropdownOption
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
+import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.PosterGridRow
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
@@ -73,6 +74,7 @@ private fun TmdbDiscoverBlock(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             ),
+            color = MaterialTheme.nuvio.colors.textPrimary,
         )
         Row(
             modifier = Modifier
@@ -84,7 +86,7 @@ private fun TmdbDiscoverBlock(
         ) {
             NuvioDropdownChip(
                 title = "媒体类型",
-                label = state.mediaType.label,
+                label = "媒体类型：" + state.mediaType.label,
                 selectedKey = state.mediaType.key,
                 options = TmdbDiscoverMediaType.entries.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
@@ -95,18 +97,18 @@ private fun TmdbDiscoverBlock(
             )
             NuvioDropdownChip(
                 title = "类型",
-                label = TmdbDiscoverOptions.genreOptions(state.mediaType)
+                label = "类型：" + (TmdbDiscoverOptions.genreOptions(state.mediaType)
                     .firstOrNull { it.key == (state.genreId?.toString() ?: "") }
-                    ?.label ?: "全部",
+                    ?.label ?: "全部"),
                 selectedKey = state.genreId?.toString() ?: "",
                 options = TmdbDiscoverOptions.genreOptions(state.mediaType).map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setGenre(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
                 title = "国家/地区",
-                label = TmdbDiscoverOptions.countries
+                label = "地区：" + (TmdbDiscoverOptions.countries
                     .firstOrNull { it.key == (state.countryCode ?: "") }
-                    ?.label ?: "全部",
+                    ?.label ?: "全部"),
                 selectedKey = state.countryCode ?: "",
                 options = TmdbDiscoverOptions.countries.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
@@ -115,9 +117,9 @@ private fun TmdbDiscoverBlock(
             )
             NuvioDropdownChip(
                 title = "语言",
-                label = TmdbDiscoverOptions.languages
+                label = "语言：" + (TmdbDiscoverOptions.languages
                     .firstOrNull { it.key == (state.languageCode ?: "") }
-                    ?.label ?: "全部",
+                    ?.label ?: "全部"),
                 selectedKey = state.languageCode ?: "",
                 options = TmdbDiscoverOptions.languages.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
@@ -126,7 +128,7 @@ private fun TmdbDiscoverBlock(
             )
             NuvioDropdownChip(
                 title = "排序",
-                label = state.sort.label,
+                label = "排序：" + state.sort.label,
                 selectedKey = state.sort.key,
                 options = TmdbDiscoverOptions.sorts.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->

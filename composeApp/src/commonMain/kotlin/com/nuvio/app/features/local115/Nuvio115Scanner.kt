@@ -93,6 +93,63 @@ internal object Nuvio115Index {
     internal fun savePending(entries: List<Nuvio115Pending>) {
         Nuvio115Storage.savePendingJson(json.encodeToString(entries))
     }
+
+    /**
+     * Fallback match by title when the detail id could not be resolved to an IMDb id. Index
+     * display titles look like `Real Title (2000)` or `Real Title S01E14`; the file name is
+     * matched too, since release names often carry the original title. Season/episode, when the
+     * request names them, must agree with what the entry parsed to.
+     */
+    fun entriesMatchingTitle(title: String, season: Int?, episode: Int?): List<Nuvio115Entry> {
+        val wanted = normalizeTitle(title)
+        if (wanted.isBlank()) return emptyList()
+        return load().values.flatten().filter { entry ->
+            val parsed = parseEntry(entry)
+            val matchesName = parsed.titleNorm == wanted ||
+                (parsed.titleNorm.length >= 3 && (wanted in parsed.titleNorm || parsed.titleNorm in wanted)) ||
+                (parsed.fileNorm.length >= 3 && (wanted in parsed.fileNorm || parsed.fileNorm in wanted))
+            val matchesEpisode = if (parsed.season != null && season != null) {
+                parsed.season == season && (episode == null || parsed.episode == episode)
+            } else {
+                true
+            }
+            matchesName && matchesEpisode
+        }
+    }
+
+    private val entryEpisode = Regex("[Ss](\\d{1,2})[Ee](\\d{1,3})")
+
+    private fun parseEntry(entry: Nuvio115Entry): ParsedEntry {
+        var name = entry.title
+        var season: Int? = null
+        var episode: Int? = null
+        entryEpisode.find(name)?.let { match ->
+            season = match.groupValues[1].toIntOrNull()
+            episode = match.groupValues[2].toIntOrNull()
+            name = name.substring(0, match.range.first)
+        }
+        val paren = name.lastIndexOf('(')
+        if (paren > 0 && name.substring(paren).contains(Regex("\\d{4}"))) {
+            name = name.substring(0, paren)
+        }
+        val file = entry.path.substringAfterLast('/')
+        return ParsedEntry(
+            titleNorm = normalizeTitle(name),
+            season = season,
+            episode = episode,
+            fileNorm = normalizeTitle(file.substringBeforeLast('.', file)),
+        )
+    }
+
+    private fun normalizeTitle(value: String): String =
+        value.filter { it.isLetterOrDigit() }.lowercase()
+
+    private data class ParsedEntry(
+        val titleNorm: String,
+        val season: Int?,
+        val episode: Int?,
+        val fileNorm: String,
+    )
 }
 
 /**

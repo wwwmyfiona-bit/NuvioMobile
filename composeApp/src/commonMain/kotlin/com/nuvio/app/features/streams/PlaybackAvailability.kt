@@ -38,7 +38,8 @@ internal class PlaybackAvailability(
             MetaDetailsRepository.findEmbeddedStreams(videoId).isNotEmpty() ||
             ServerStreams.canServe(type, videoId) ||
             // Built-in sources are searched on play, so a title can play even with no addon installed.
-            UsenetStreamSource.create(type, videoId, season = null, episode = null) != null
+            UsenetStreamSource.create(type, videoId, season = null, episode = null) != null ||
+            com.nuvio.app.features.local115.Nuvio115StreamSource.create(type, videoId, season = null, episode = null) != null
 
     fun canPlay(
         type: String,

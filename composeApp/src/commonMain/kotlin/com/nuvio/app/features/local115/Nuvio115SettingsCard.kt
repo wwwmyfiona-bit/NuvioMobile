@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.settings.SettingsSecretTextField
 
 /**
@@ -76,6 +77,7 @@ internal fun Nuvio115SettingsCard(
         Text(
             text = "115 本地源（内置索引）",
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.nuvio.colors.textPrimary,
         )
         Text(
             text = "上游走 OpenList App（默认 http://127.0.0.1:5244）。令牌只存本机，播放时随请求发给本机 OpenList。",

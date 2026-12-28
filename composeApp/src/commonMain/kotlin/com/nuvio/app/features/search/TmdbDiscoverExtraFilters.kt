@@ -43,7 +43,7 @@ internal fun TmdbDiscoverExtraFilters(state: TmdbDiscoverState) {
         ) {
             NuvioDropdownChip(
                 title = "关键词（TMDB keywords）",
-                label = state.keywordLabel ?: "全部",
+                label = "关键词：" + (state.keywordLabel ?: "全部"),
                 selectedKey = state.keywordLabel ?: "",
                 options = TmdbDiscoverOptions.keywordOptions.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option ->
@@ -52,28 +52,28 @@ internal fun TmdbDiscoverExtraFilters(state: TmdbDiscoverState) {
             )
             NuvioDropdownChip(
                 title = "年份从",
-                label = state.yearFrom?.toString() ?: "不限",
+                label = "年份从：" + (state.yearFrom?.toString() ?: "不限"),
                 selectedKey = state.yearFrom?.toString() ?: "",
                 options = TmdbDiscoverOptions.years.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setYearFrom(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
                 title = "年份到",
-                label = state.yearTo?.toString() ?: "不限",
+                label = "年份到：" + (state.yearTo?.toString() ?: "不限"),
                 selectedKey = state.yearTo?.toString() ?: "",
                 options = TmdbDiscoverOptions.years.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setYearTo(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
                 title = "评分从",
-                label = state.ratingFrom?.let { "$it 分以上" } ?: "不限",
+                label = "评分从：" + (state.ratingFrom?.let { "$it 分以上" } ?: "不限"),
                 selectedKey = state.ratingFrom?.toString() ?: "",
                 options = TmdbDiscoverOptions.ratingsFrom.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setRatingFrom(option.key.toIntOrNull()) },
             )
             NuvioDropdownChip(
                 title = "评分到",
-                label = state.ratingTo?.let { "$it 分以下" } ?: "不限",
+                label = "评分到：" + (state.ratingTo?.let { "$it 分以下" } ?: "不限"),
                 selectedKey = state.ratingTo?.toString() ?: "",
                 options = TmdbDiscoverOptions.ratingsTo.map { NuvioDropdownOption(it.key, it.label) },
                 onSelected = { option -> TmdbDiscoverRepository.setRatingTo(option.key.toIntOrNull()) },
@@ -81,9 +81,9 @@ internal fun TmdbDiscoverExtraFilters(state: TmdbDiscoverState) {
             if (state.mediaType == TmdbDiscoverMediaType.Tv) {
                 NuvioDropdownChip(
                     title = "完结/连载",
-                    label = TmdbDiscoverOptions.tvStatuses
+                    label = "状态：" + (TmdbDiscoverOptions.tvStatuses
                         .firstOrNull { it.key == (state.tvStatus?.toString() ?: "") }
-                        ?.label ?: "全部",
+                        ?.label ?: "全部"),
                     selectedKey = state.tvStatus?.toString() ?: "",
                     options = TmdbDiscoverOptions.tvStatuses.map { NuvioDropdownOption(it.key, it.label) },
                     onSelected = { option -> TmdbDiscoverRepository.setTvStatus(option.key.toIntOrNull()) },
@@ -91,9 +91,9 @@ internal fun TmdbDiscoverExtraFilters(state: TmdbDiscoverState) {
             } else {
                 NuvioDropdownChip(
                     title = "片长",
-                    label = TmdbDiscoverOptions.runtimes
+                    label = "片长：" + (TmdbDiscoverOptions.runtimes
                         .firstOrNull { it.key == (state.runtimeMax?.toString() ?: "") }
-                        ?.label ?: "全部",
+                        ?.label ?: "全部"),
                     selectedKey = state.runtimeMax?.toString() ?: "",
                     options = TmdbDiscoverOptions.runtimes.map { NuvioDropdownOption(it.key, it.label) },
                     onSelected = { option -> TmdbDiscoverRepository.setRuntimeMax(option.key.toIntOrNull()) },

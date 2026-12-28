@@ -33,8 +33,9 @@ enum class TmdbDiscoverMediaType(val key: String, val label: String) {
 }
 
 enum class TmdbDiscoverSort(val key: String, val label: String) {
-    Popularity("popularity.desc", "热度"),
-    Rating("vote_average.desc", "评分"),
+    Popularity("popularity.desc", "热度倒序"),
+    RatingDesc("vote_average.desc", "评分倒序"),
+    RatingAsc("vote_average.asc", "评分正序"),
     Newest("date.desc", "最新"),
 }
 
@@ -190,14 +191,16 @@ internal object TmdbDiscoverOptions {
     )
 
     /**
-     * 细分标签维度（TMDB keywords / `with_keywords`）。这些是标签名而不是猜出来的 id：选中后
-     * App 用 bebe 自己的 Key 调 `/search/keyword?query=<标签>` 解析出真实 id 再筛选，解析不到
-     * 就在界面上直接说明，不会假装筛出结果。
+     * 细分标签维度（TMDB keywords / `with_keywords`），直接用 TMDB 英文关键词原文（bebe 定版）：
+     * 选中后 App 用 bebe 自己的 Key 调 `/search/keyword?query=<原文>` 解析出真实 id 再筛选，
+     * 解析不到就在界面上如实标注，不编造 id，不会假装筛出结果。
      */
     val keywordLabels: List<String> = listOf(
-        "武侠", "仙侠", "古装", "宫廷", "江湖", "谍战", "刑侦", "都市", "青春", "校园",
-        "职场", "医疗", "律政", "军旅", "年代", "民国", "末日", "丧尸", "怪兽", "超级英雄",
-        "公路", "治愈", "黑色幽默", "同性", "双性", "跨性别", "酷儿", "耽美", "百合",
+        "wuxia", "xianxia", "costume drama", "court intrigue", "martial arts", "espionage",
+        "police procedural", "urban", "youth", "school", "workplace", "medical", "legal",
+        "military", "period piece", "republic of china", "apocalypse", "zombie", "kaiju",
+        "superhero", "road movie", "slice of life", "dark comedy", "gay", "bisexual",
+        "transgender", "queer", "boys' love", "girls' love",
     )
 
     val keywordOptions: List<TmdbDiscoverOption> =
@@ -282,7 +285,7 @@ internal fun buildTmdbDiscoverUrl(
     } else {
         state.runtimeMax?.let { query["with_runtime.lte"] = it.toString() }
     }
-    if (state.sort == TmdbDiscoverSort.Rating) {
+    if (state.sort == TmdbDiscoverSort.RatingDesc || state.sort == TmdbDiscoverSort.RatingAsc) {
         query["vote_count.gte"] = "200"
     }
     return tmdbEncodedUrl(endpoint = endpoint, apiKey = apiKey, query = query)

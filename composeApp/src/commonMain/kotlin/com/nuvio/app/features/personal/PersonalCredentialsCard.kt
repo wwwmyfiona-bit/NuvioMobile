@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.personal.PersonalCredentials
+import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.settings.SettingsSecretTextField
 
 /**
@@ -36,6 +37,7 @@ internal fun PersonalCredentialsCard(modifier: Modifier = Modifier) {
         Text(
             text = "个人版第三方凭证",
             style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.nuvio.colors.textPrimary,
         )
         Text(
             text = "官方构建内置 Trakt / Simkl / MDBList 的 client id，本 fork 为空。在此填入你自己的值，只存本机。",
