@@ -14,10 +14,11 @@ internal actual object DlnaCastPrefs {
         preferences = context.applicationContext.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
 
-    internal actual fun loadLastRendererName(): String? =
+    actual fun loadLastRendererName(): String? =
         preferences?.getString(lastRendererKey, null)
 
-    internal actual fun saveLastRendererName(value: String) {
+    actual fun saveLastRendererName(value: String) {
         preferences?.edit()?.putString(lastRendererKey, value)?.apply()
     }
 }
+

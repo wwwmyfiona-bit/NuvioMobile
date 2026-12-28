@@ -4,9 +4,9 @@ package com.nuvio.app.features.dlna
 internal actual object DlnaCastPrefs {
     private var last: String? = null
 
-    internal actual fun loadLastRendererName(): String? = last
+    actual fun loadLastRendererName(): String? = last
 
-    internal actual fun saveLastRendererName(value: String) {
+    actual fun saveLastRendererName(value: String) {
         last = value
     }
 }
