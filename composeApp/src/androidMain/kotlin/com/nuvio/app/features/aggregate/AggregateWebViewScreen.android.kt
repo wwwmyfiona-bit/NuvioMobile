@@ -2,6 +2,7 @@ package com.nuvio.app.features.aggregate
 
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -162,7 +164,10 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
                     factory = { context ->
+                        // Cookie 持久化：教父验证通行与站内登录态在 WebView 内自己产生并保留（不读外部 Cookie 文件）。
+                        CookieManager.getInstance().setAcceptCookie(true)
                         WebView(context).apply {
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -191,6 +196,8 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
 
                                 override fun onPageFinished(view: WebView, url: String?) {
                                     canGoBack = view.canGoBack()
+                                    // 验证通行/登录态落盘，重进 App 不丢
+                                    CookieManager.getInstance().flush()
                                     view.evaluateJavascript(CLEANUP_JS, null)
                                 }
 
@@ -214,6 +221,11 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                 )
             }
         }
+    }
+
+    // 对话框关闭时把 WebView Cookie 刷盘（验证通行/登录态保留）
+    DisposableEffect(Unit) {
+        onDispose { CookieManager.getInstance().flush() }
     }
 
     // 返回键：WebView 能后退则回退网页历史，否则关闭对话框
