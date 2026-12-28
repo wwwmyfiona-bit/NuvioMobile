@@ -51,13 +51,13 @@ import java.net.URLEncoder
  * 教父验证页在 WebView 内自己跑（powSolve 是站点自带的客户端解题 JS，静等约 6 秒自动通过，
  * 不注入任何脚本、不操作验证）。外链（115 分享 / 磁力）交给系统处理，资源 bebe 自己存。
  *
- * 搜索 URL 实查（2026-12-28，Termux 显式代理）：
- * - BT影视 `https://www.btbtla.com/search/{词}` 200 且含条目卡 —— 已确认；
- * - 教父 10 种常见搜索路径形态全部 404 或仍在 PoW 门后 —— 搜索 URL 未确认，先开首页，
- *   放行后用站内搜索框（网页原样，不猜 URL）。
+ * 标签（FIX-WEB-TABS-20261228，去掉「全部」）：
+ * - 教父网页：搜索 URL 实查 10 种形态全部 404/PoW 门后，不猜 URL——页面加载完成（验证过后）
+ *   注入 JS 找站内搜索框填入片名并提交；只成功填一次，失败不循环，验证页不操作静等；
+ * - BT影视网页：`https://www.btbtla.com/search/{词}` 200 且含条目卡——已确认；桌面 UA + 桌面
+ *   viewport 缩放（自动搜索真机已验证可用，Dune 9 部）；切标签时 UA 同步切换。
  */
 private enum class AggregateWebTab(val label: String) {
-    All("全部"),
     Jiaofu("教父网页"),
     Btys("BT影视网页"),
 }
@@ -66,12 +66,43 @@ private const val JIAOFU_HOME = "https://www.xn--wcv59z.com/"
 private const val BT_SEARCH_PREFIX = "https://www.btbtla.com/search/"
 private val allowedHosts = setOf("www.btbtla.com", "btbtla.com", "www.xn--wcv59z.com", "xn--wcv59z.com")
 
+/** BT影视按 bebe 定版走电脑桌面版（自动搜索已验证可用）；教父保持移动版。 */
+private const val DESKTOP_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+private fun userAgentFor(tab: AggregateWebTab, mobileUa: String): String = when (tab) {
+    AggregateWebTab.Btys -> DESKTOP_UA
+    else -> mobileUa
+}
+
 private fun startUrl(tab: AggregateWebTab, query: String): String = when (tab) {
-    AggregateWebTab.All, AggregateWebTab.Btys -> BT_SEARCH_PREFIX + URLEncoder.encode(query, "UTF-8")
+    AggregateWebTab.Btys -> BT_SEARCH_PREFIX + URLEncoder.encode(query, "UTF-8")
     AggregateWebTab.Jiaofu -> JIAOFU_HOME
 }
 
 private fun isInternalHost(url: Uri): Boolean = url.host?.lowercase() in allowedHosts
+
+/**
+ * 教父自动搜索：找站内搜索框填入片名并提交（form.submit / 提交按钮 / 回车事件依次兜底）。
+ * 找不到搜索框（验证页 / DOM 形态不同）返回 "0"，由 Kotlin 侧在下次页面完成时再试；
+ * 成功后本对话框生命周期内不再注入（只填一次不循环）。验证页（无搜索框）不操作静等。
+ */
+private fun jiaofuAutoSearchJs(query: String): String {
+    val q = org.json.JSONObject.quote(query)
+    return "(function(){try{" +
+        "var i=document.querySelector(" +
+        "'input[type=search],input[name*=search],input[name*=wd],input[name*=keyword],input[name*=key]," +
+        "input[id*=search],input[id*=wd],input[placeholder*=搜索],input[placeholder*=片名],input[type=text]');" +
+        "if(!i){return '0';}" +
+        "i.focus();i.value=$q;i.dispatchEvent(new Event('input',{bubbles:true}));" +
+        "var f=i.closest('form');" +
+        "if(f){f.submit();return '1';}" +
+        "var b=document.querySelector('button[type=submit],input[type=submit],[class*=search] button,[id*=search] button');" +
+        "if(b){b.click();return '1';}" +
+        "i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,which:13,bubbles:true}));" +
+        "return '1';" +
+        "}catch(e){return '0';}})()"
+}
 
 /** 注入的渲染收拾脚本：补 viewport、隐藏广告位、正文宽度适配（原站内容与结构不动）。 */
 private const val CLEANUP_JS = "(function(){try{" +
@@ -85,10 +116,14 @@ private const val CLEANUP_JS = "(function(){try{" +
 @Composable
 actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(AggregateWebTab.All) }
+    var activeTab by remember { mutableStateOf(AggregateWebTab.Jiaofu) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(0) }
+    // 教父自动搜索只成功填一次（含失败重试窗口）：成功后对话框内不再注入
+    var jiaofuSearchDone by remember { mutableStateOf(false) }
+    // 教父保持移动版 UA（取 WebView 默认）；BT影视切桌面 UA
+    var mobileUa by remember { mutableStateOf("") }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -142,12 +177,20 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                             onClick = {
                                 if (activeTab != tab) {
                                     activeTab = tab
-                                    webViewRef?.loadUrl(startUrl(tab, query))
+                                    webViewRef?.let { wv ->
+                                        // 切标签同步切 UA（BT影视桌面版 / 教父移动版）并重开对应站
+                                        wv.settings.userAgentString = userAgentFor(tab, mobileUa)
+                                        // BT影视桌面版：开内置缩放（桌面 viewport 手势缩放）；教父保持移动版默认
+                                        wv.settings.setSupportZoom(tab == AggregateWebTab.Btys)
+                                        wv.settings.builtInZoomControls = tab == AggregateWebTab.Btys
+                                        wv.settings.displayZoomControls = false
+                                        wv.loadUrl(startUrl(tab, query))
+                                    }
                                 }
                             },
                             label = {
                                 Text(
-                                    text = tab.label + if (tab == AggregateWebTab.Jiaofu) "（未确认搜索URL，先开首页）" else "",
+                                    text = tab.label,
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             },
@@ -178,6 +221,9 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            // 教父默认标签=移动版 UA；BT影视标签切换时换桌面 UA 并开缩放
+                            mobileUa = settings.userAgentString
+                            settings.userAgentString = userAgentFor(activeTab, mobileUa)
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
@@ -200,6 +246,14 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                                     // 验证通行/登录态落盘，重进 App 不丢
                                     CookieManager.getInstance().flush()
                                     view.evaluateJavascript(CLEANUP_JS, null)
+                                    // 教父自动搜索：验证过后（搜索框出现）填入片名并提交；只成功填一次
+                                    if (activeTab == AggregateWebTab.Jiaofu && !jiaofuSearchDone) {
+                                        view.evaluateJavascript(jiaofuAutoSearchJs(query)) { result ->
+                                            if (result?.trim()?.removeSurrounding("\"") == "1") {
+                                                jiaofuSearchDone = true
+                                            }
+                                        }
+                                    }
                                 }
 
                                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -215,7 +269,7 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                 )
 
                 Text(
-                    text = "原站内容原样；115 分享 / 磁力链接交给系统打开，资源自己存。教父验证页在页面内静等自动通过。",
+                    text = "教父：验证页自动通过后自动带片名站内搜索；BT影视走电脑桌面版。115 分享 / 磁力链接交给系统打开，资源自己存。",
                     modifier = Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
