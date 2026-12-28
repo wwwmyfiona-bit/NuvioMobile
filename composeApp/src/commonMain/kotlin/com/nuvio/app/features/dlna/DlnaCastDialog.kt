@@ -156,12 +156,16 @@ internal fun DlnaCastDialog(
                                             OutlinedButton(
                                                 onClick = {
                                                     scope.launch {
+                                                        val url = mediaUrl ?: run {
+                                                            status = "当前没有可投屏的流（先选择一个源并播放）"
+                                                            return@launch
+                                                        }
                                                         busy = true
                                                         status = "推流中…"
                                                         val error = DlnaPlatform.setAvTransport(
                                                             controlUrl = renderer.controlUrl,
-                                                            mediaUrl = mediaUrl,
-                                                            title = mediaTitle ?: mediaUrl.substringAfterLast('/'),
+                                                            mediaUrl = url,
+                                                            title = mediaTitle ?: url.substringAfterLast('/'),
                                                             subtitleUrl = subtitleUrl,
                                                         )
                                                         if (error == null) {
@@ -238,13 +242,6 @@ internal fun DlnaCastDialog(
             }
         }
     }
-}
-
-@Composable
-private fun Modifier.clickableEnabled(onClick: () -> Unit): Modifier = this.then(
-    Modifier.padding(4.dp),
-).let { base ->
-    base.then(androidx.compose.foundation.clickable(base) { onClick() }.let { Modifier.then(it) })
 }
 
 private fun castingActive(mediaUrl: String?): Boolean = !mediaUrl.isNullOrBlank()

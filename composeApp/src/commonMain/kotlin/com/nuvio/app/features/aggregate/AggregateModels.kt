@@ -1,5 +1,9 @@
 package com.nuvio.app.features.aggregate
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * 聚合资源搜索的统一数据模型（与实测阶段 aggregate-index-v1 schema 对齐）。
  * 字段缺失一律 null/空列表，不编造；某来源没有的能力在 UI 上如实标注。
@@ -34,10 +38,6 @@ data class AggregateResult(
     val error: String? = null,
     val items: List<AggregateItem> = emptyList(),
 )
-
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /** 详情页 🔍 请求总线：MetaDetailsScreen 任意层级发起，对话框在根部统一接收展示。 */
 object AggregateSearchRequest {
