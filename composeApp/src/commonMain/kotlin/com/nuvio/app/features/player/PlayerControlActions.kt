@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
@@ -126,7 +125,6 @@ internal fun PlayerControlActions(
     onOpenInExternalPlayer: (() -> Unit)?,
     onStreamInfoClick: () -> Unit,
     onSubmitIntroClick: (() -> Unit)?,
-    onCastClick: (() -> Unit)? = null,
     onInteraction: () -> Unit,
 ) {
     val actions = playerControlActions(
@@ -145,7 +143,6 @@ internal fun PlayerControlActions(
         onOpenInExternalPlayer = onOpenInExternalPlayer,
         onStreamInfoClick = onStreamInfoClick,
         onSubmitIntroClick = onSubmitIntroClick,
-        onCastClick = onCastClick,
     )
     val hasOverflow = actions.size > 5
     var expanded by remember(hasOverflow) { mutableStateOf(false) }
@@ -281,7 +278,6 @@ internal fun playerControlActions(
     onOpenInExternalPlayer: (() -> Unit)?,
     onStreamInfoClick: () -> Unit,
     onSubmitIntroClick: (() -> Unit)?,
-    onCastClick: (() -> Unit)? = null,
     onSubtitleLongClick: (() -> Unit)? = null,
 ): List<PlayerControlAction> =
     listOfNotNull(
@@ -289,12 +285,6 @@ internal fun playerControlActions(
             PlayerControlAction(
                 stringResource(Res.string.player_next_episode), it,
                 icon = Icons.Rounded.SkipNext, iconSize = 40.dp,
-            )
-        },
-        onCastClick?.let {
-            PlayerControlAction(
-                "投屏到电视（DLNA）", it,
-                icon = Icons.Rounded.Cast,
             )
         },
         PlayerControlAction(

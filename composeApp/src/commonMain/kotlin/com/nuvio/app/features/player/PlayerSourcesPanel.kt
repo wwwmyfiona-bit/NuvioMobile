@@ -8,15 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
-import com.nuvio.app.features.dlna.DlnaCastDialog
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsUiState
 import nuvio.composeapp.generated.resources.Res
@@ -42,12 +37,6 @@ fun PlayerSourcesPanel(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.nuvio
-    var showCastDialog by remember { mutableStateOf(false) }
-    val castTarget = remember(streamsUiState.groups, currentStream) {
-        val streams = streamsUiState.groups.flatMap { it.streams }
-        val index = streams.currentPlayerStreamIndex(currentStream)
-        streams.getOrNull(index)
-    }
     val contentLabel = if (currentSeason != null && currentEpisode != null) {
         buildString {
             append(stringResource(Res.string.compose_player_episode_code_full, currentSeason, currentEpisode))
@@ -73,10 +62,6 @@ fun PlayerSourcesPanel(
             PlayerPanelHeader(
                 title = stringResource(Res.string.compose_player_panel_sources),
             ) {
-                PlayerDialogButton(
-                    label = "投屏",
-                    onClick = { showCastDialog = true },
-                )
                 PlayerDialogButton(
                     label = stringResource(Res.string.action_close),
                     onClick = onDismiss,
@@ -111,15 +96,6 @@ fun PlayerSourcesPanel(
                 currentLabel = stringResource(Res.string.compose_player_playing),
             )
         }
-    }
-
-    if (showCastDialog) {
-        DlnaCastDialog(
-            mediaUrl = currentStream?.url ?: castTarget?.url,
-            mediaTitle = castTarget?.title ?: contentLabel,
-            subtitleUrl = castTarget?.externalSubtitles?.firstOrNull()?.url,
-            onDismiss = { showCastDialog = false },
-        )
     }
 }
 

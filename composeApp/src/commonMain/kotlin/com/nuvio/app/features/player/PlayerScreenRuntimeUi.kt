@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.features.details.MetaDetailsRepository
-import com.nuvio.app.features.dlna.DlnaCastDialog
 import com.nuvio.app.core.ui.LocalFold
 import com.nuvio.app.features.p2p.P2pStreamingState
 import com.nuvio.app.features.party.PartyRepository
@@ -400,15 +399,6 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             showParentalGuide = false
         }
     }
-    var showCastDialog by remember { mutableStateOf(false) }
-    if (showCastDialog) {
-        DlnaCastDialog(
-            mediaUrl = activeSourceUrl,
-            mediaTitle = activeStreamTitle,
-            subtitleUrl = activeStream?.externalSubtitles?.firstOrNull()?.url,
-            onDismiss = { showCastDialog = false },
-        )
-    }
     AnimatedVisibility(
         visible = (controlsVisible || folded || showParentalGuide) && !playerControlsLocked && !isInPip &&
             !(folded && isPanelOpen),
@@ -428,7 +418,6 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             resizeMode = resizeMode,
             isLocked = playerControlsLocked,
             useLegacyLayout = playerSettingsUiState.useLegacyPlayerLayout,
-            onCastClick = { showCastDialog = true },
             showRemainingTime = showRemainingTime,
             onRuntimeClick = { showRemainingTime = !showRemainingTime },
             releaseInfo = metaUiState.meta?.takeIf { it.id == parentMetaId }?.releaseInfo,
