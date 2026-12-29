@@ -56,7 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nuvio.app.core.ui.nuvio
-import java.net.URLEncoder
+import com.nuvio.app.features.search.encodeTmdbValue
 
 /**
  * 找资源整页内置浏览器（bebe 定版，不爬取）：导航页而非弹窗，顶部栏返回箭头 / 标题 /
@@ -84,7 +84,8 @@ private fun userAgentFor(tab: AggregateWebTab, mobileUa: String): String = when 
 }
 
 private fun startUrl(tab: AggregateWebTab, query: String): String = when (tab) {
-    AggregateWebTab.Btys -> BT_SEARCH_PREFIX + URLEncoder.encode(query, "UTF-8")
+    // encodeTmdbValue 按 RFC 3986 百分号编码：空格是 %20 而不是 +，中文 UTF-8 编码
+    AggregateWebTab.Btys -> BT_SEARCH_PREFIX + encodeTmdbValue(query)
     AggregateWebTab.Jiaofu -> JIAOFU_HOME
 }
 
@@ -97,23 +98,37 @@ private fun is115ShareLink(url: Uri): Boolean {
 }
 
 /**
- * 教父自动搜索：找站内搜索框填入片名并提交（提交按钮 / form.submit / 回车事件依次兜底）。
+ * 教父自动搜索：找站内搜索框填入片名并真正提交（提交按钮 / form.requestSubmit / 回车事件依次兜底）。
  * 找不到搜索框（验证页 / DOM 形态不同）返回 "0"，由 Kotlin 侧在下次页面完成时再试；
- * 成功后本页面生命周期内不再注入（只填一次不循环）。验证页（无搜索框）不操作静等。
+ * Kotlin 侧在注入后校验 URL 是否跳转，未跳转才算没真正提交，最多重试 2 次（不无限循环）。
  */
 private fun jiaofuAutoSearchJs(query: String): String {
     val q = org.json.JSONObject.quote(query)
     return "(function(){try{" +
-        "var i=document.querySelector(" +
-        "'input[type=search],input[name*=search],input[name*=wd],input[name*=keyword],input[name*=key]," +
-        "input[id*=search],input[id*=wd],input[placeholder*=搜索],input[placeholder*=片名],input[type=text]');" +
-        "if(!i){return '0';}" +
-        "i.focus();i.value=$q;i.dispatchEvent(new Event('input',{bubbles:true}));" +
-        "var f=i.closest('form');" +
-        "if(f){f.submit();return '1';}" +
-        "var b=document.querySelector('button[type=submit],input[type=submit],[class*=search] button,[id*=search] button');" +
-        "if(b){b.click();return '1';}" +
-        "i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,which:13,bubbles:true}));" +
+        "var input=null;" +
+        "var sels=['input[type=search]','input[name*=search]','input[name*=wd],input[name*=keyword]','input[name*=key]','input[id*=search]','input[id*=wd]','input[placeholder*=搜索]','input[placeholder*=片名]','form input[type=text]','input[type=text]'];" +
+        "for(var s=0;s<sels.length&&!input;s++){var els=document.querySelectorAll(sels[s]);for(var j=0;j<els.length;j++){var el=els[j];if(el.getClientRects().length>0){input=el;break;}}}" +
+        "if(!input){return '0';}" +
+        "input.focus();" +
+        "try{var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;setter.call(input,$q);}catch(e){input.value=$q;}" +
+        "input.dispatchEvent(new Event('input',{bubbles:true}));" +
+        "input.dispatchEvent(new Event('change',{bubbles:true}));" +
+        "var submitted=false;" +
+        "var form=input.closest('form');" +
+        "if(form){" +
+        "var btns=form.querySelectorAll('button,input[type=submit],input[type=button],[role=button]');" +
+        "for(var k=0;k<btns.length;k++){var b=btns[k];var t=(b.innerText||b.value||b.getAttribute('aria-label')||'').trim();" +
+        "if(b.type==='submit'||t.indexOf('搜')>=0||/search/i.test(b.className||'')||/search/i.test(b.id||'')){b.click();submitted=true;break;}}" +
+        "if(!submitted){try{if(form.requestSubmit){form.requestSubmit();submitted=true;}else{form.submit();submitted=true;}}catch(e){try{form.submit();submitted=true;}catch(e2){}}}" +
+        "}" +
+        "if(!submitted){" +
+        "var scope=input.parentElement||document;" +
+        "for(var p=0;p<4&&scope;p++){var cand=scope.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a,[class*=search],[id*=search]');" +
+        "for(var m=0;m<cand.length;m++){var c=cand[m];var ct=(c.innerText||c.value||c.getAttribute('aria-label')||'').trim();" +
+        "if(ct.indexOf('搜')>=0||c.type==='submit'||/search/i.test(c.className||'')||/search/i.test(c.id||'')){c.click();submitted=true;break;}}" +
+        "if(submitted)break;scope=scope.parentElement;}" +
+        "}" +
+        "if(!submitted){['keydown','keypress','keyup'].forEach(function(t){input.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));});}" +
         "return '1';" +
         "}catch(e){return '0';}})()"
 }
@@ -186,6 +201,23 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
         webViewRef?.let { view ->
             applyTabSettings(view, tab)
             view.loadUrl(url)
+        }
+    }
+
+    // 教父自动搜索：注入后校验 URL 是否跳走；停在首页说明没真正提交，最多重试 2 次
+    fun attemptJiaofuSearch(view: WebView, attempt: Int) {
+        if (activeTab != AggregateWebTab.Jiaofu || jiaofuSearchDone) return
+        val beforeUrl = view.url
+        view.evaluateJavascript(jiaofuAutoSearchJs(query)) { result ->
+            if (result?.trim()?.removeSurrounding("\"") == "1") {
+                view.postDelayed({
+                    if (view.url != beforeUrl) {
+                        jiaofuSearchDone = true
+                    } else if (activeTab == AggregateWebTab.Jiaofu && !jiaofuSearchDone && attempt < 2) {
+                        attemptJiaofuSearch(view, attempt + 1)
+                    }
+                }, 2500)
+            }
         }
     }
 
@@ -338,12 +370,13 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                                 // 验证通行/登录态落盘，重进 App 不丢
                                 CookieManager.getInstance().flush()
                                 view.evaluateJavascript(CLEANUP_JS, null)
-                                // 教父自动搜索：验证过后（搜索框出现）填入片名并提交；只成功填一次
+                                // 教父自动搜索：验证过后（搜索框出现）填入片名并真正提交；停在首页会重试（上限 2 次）
                                 if (activeTab == AggregateWebTab.Jiaofu && !jiaofuSearchDone) {
-                                    view.evaluateJavascript(jiaofuAutoSearchJs(query)) { result ->
-                                        if (result?.trim()?.removeSurrounding("\"") == "1") {
-                                            jiaofuSearchDone = true
-                                        }
+                                    val onHome = url.isNullOrBlank() || url.trimEnd('/') == JIAOFU_HOME.trimEnd('/')
+                                    if (onHome) {
+                                        attemptJiaofuSearch(view, 0)
+                                    } else {
+                                        jiaofuSearchDone = true
                                     }
                                 }
                             }
