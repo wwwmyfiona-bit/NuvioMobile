@@ -22,6 +22,7 @@ import com.nuvio.app.core.ui.CardDepthStyleStorage
 import com.nuvio.app.core.ui.PosterCardStyleRepository
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.CustomPosterUrlStorage
+import com.nuvio.app.core.poster.PosterCatalogRepository
 import com.nuvio.app.core.ui.PosterCardStyleStorage
 import com.nuvio.app.features.settings.ThemeSettingsStorage
 import com.nuvio.app.features.settings.ThemeSettingsRepository
@@ -289,6 +290,7 @@ object ProfileSettingsSync {
             ?.toSet()
         CustomPosterUrlStorage.saveEnabledScreens(remoteScreenKeys)
         CustomPosterUrlRepository.onProfileChanged()
+        PosterCatalogRepository.onProfileChanged()
         com.nuvio.app.features.home.HomeRepository.applyCurrentSettings()
 
         CardDepthStyleStorage.savePayload(blob.features.cardDepthStyleSettingsPayload)
@@ -359,6 +361,7 @@ object ProfileSettingsSync {
         ThemeSettingsRepository.ensureLoaded()
         PosterCardStyleRepository.ensureLoaded()
         CustomPosterUrlRepository.ensureLoaded()
+        PosterCatalogRepository.ensureLoaded()
         CardDepthStyleRepository.ensureLoaded()
         PlayerSettingsRepository.ensureLoaded()
         StreamBadgeSettingsRepository.ensureLoaded()

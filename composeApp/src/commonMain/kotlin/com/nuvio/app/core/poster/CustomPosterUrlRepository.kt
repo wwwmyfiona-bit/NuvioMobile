@@ -47,6 +47,8 @@ object CustomPosterUrlRepository {
 
     fun patternForScreen(screen: CustomPosterScreen): String {
         ensureLoaded()
+        PosterCatalogRepository.ensureLoaded()
+        if (PosterCatalogRepository.source.value != PosterCatalogSource.Other) return ""
         return if (screen in _enabledScreens.value) _pattern.value else ""
     }
 

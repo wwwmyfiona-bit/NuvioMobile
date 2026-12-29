@@ -8,6 +8,7 @@ actual object CustomPosterUrlStorage {
     private const val preferencesName = "nuvio_custom_poster_url"
     private const val patternKey = "custom_poster_url_pattern"
     private const val enabledScreensKey = "custom_poster_enabled_screens"
+    private const val catalogSourceKey = "poster_catalog_source"
 
     private var preferences: SharedPreferences? = null
 
@@ -37,6 +38,19 @@ actual object CustomPosterUrlStorage {
             ?.apply {
                 if (keys == null) remove(ProfileScopedKey.of(enabledScreensKey))
                 else putStringSet(ProfileScopedKey.of(enabledScreensKey), keys)
+            }
+            ?.apply()
+    }
+
+    actual fun loadCatalogSource(): String? =
+        preferences?.getString(ProfileScopedKey.of(catalogSourceKey), null)
+
+    actual fun saveCatalogSource(value: String?) {
+        preferences
+            ?.edit()
+            ?.apply {
+                if (value.isNullOrBlank()) remove(ProfileScopedKey.of(catalogSourceKey))
+                else putString(ProfileScopedKey.of(catalogSourceKey), value.trim())
             }
             ?.apply()
     }

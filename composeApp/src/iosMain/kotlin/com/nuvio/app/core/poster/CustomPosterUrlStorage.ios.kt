@@ -6,6 +6,7 @@ import platform.Foundation.NSUserDefaults
 actual object CustomPosterUrlStorage {
     private const val patternKey = "custom_poster_url_pattern"
     private const val enabledScreensKey = "custom_poster_enabled_screens"
+    private const val catalogSourceKey = "poster_catalog_source"
 
     actual fun loadPattern(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(patternKey))
@@ -31,6 +32,17 @@ actual object CustomPosterUrlStorage {
             NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(enabledScreensKey))
         } else {
             NSUserDefaults.standardUserDefaults.setObject(keys.toList(), forKey = ProfileScopedKey.of(enabledScreensKey))
+        }
+    }
+
+    actual fun loadCatalogSource(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(catalogSourceKey))
+
+    actual fun saveCatalogSource(value: String?) {
+        if (value.isNullOrBlank()) {
+            NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(catalogSourceKey))
+        } else {
+            NSUserDefaults.standardUserDefaults.setObject(value.trim(), forKey = ProfileScopedKey.of(catalogSourceKey))
         }
     }
 }

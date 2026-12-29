@@ -825,6 +825,11 @@
     <string name="settings_poster_width_large">Large</string>
     <string name="settings_poster_width_standard">Standard</string>
     <!-- Custom Poster URL -->
+    <string name="settings_poster_catalog_title">POSTER CATALOG</string>
+    <string name="settings_poster_catalog_description">Choose one poster source for search results. Only one source is active at a time; switching takes effect immediately and is kept after restart.</string>
+    <string name="settings_poster_catalog_tmdb">TMDB (Chinese title / Chinese poster first)</string>
+    <string name="settings_poster_catalog_other">Other source (custom poster URL)</string>
+    <string name="settings_poster_catalog_hint">TMDB: zh-CN title and Chinese poster are preferred. Other source: uses the custom poster URL pattern below ({lang} defaults to zh-CN).</string>
     <string name="settings_custom_poster_title">CUSTOM POSTER SOURCE</string>
     <string name="settings_custom_poster_description">Provide a poster URL pattern from an external service. If a placeholder has no value for a given title, the original poster is used instead.</string>
     <string name="settings_custom_poster_placeholder">https://example.com/poster?id={id}&amp;id_type={id_type}&amp;type={type}</string>

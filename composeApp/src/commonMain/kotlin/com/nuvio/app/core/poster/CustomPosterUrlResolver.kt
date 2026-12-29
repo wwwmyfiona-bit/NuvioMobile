@@ -16,6 +16,7 @@ import kotlinx.atomicfu.locks.synchronized
  *                   "movie-1396" / "series-1396" for TMDB/TVDB/etc.
  * - `{type}`      - content type: "movie" or "series"
  * - `{shape}`     - poster shape: "poster", "landscape", or "square"
+ * - `{lang}`      - poster language tag, default "zh-CN" (中文海报优先; RPDB uses ?lang={lang})
  *
  * **Per-service compatibility:**
  * - `{imdb_id}`    - IMDb ID (e.g. "tt0137523")
@@ -52,7 +53,9 @@ object CustomPosterUrlResolver {
         val kitsuId: String? = null,
         val anilistId: String? = null,
         val malId: String? = null,
-        val anidbId: String? = null
+        val anidbId: String? = null,
+        /** 海报语言：默认 zh-CN，供 {lang} 占位符做中文海报优先。 */
+        val language: String = "zh-CN",
     )
 
     /**
@@ -228,6 +231,7 @@ object CustomPosterUrlResolver {
         "typed_id" -> typedId
         "type" -> type
         "shape" -> shape
+        "lang", "language" -> ids.language
         "imdb_id" -> ids.imdbId.orEmpty()
         "tmdb_id" -> ids.tmdbId.orEmpty()
         "tvdb_id" -> ids.tvdbId.orEmpty()

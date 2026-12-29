@@ -32,6 +32,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -60,6 +61,8 @@ import com.nuvio.app.core.ui.Slider
 import com.nuvio.app.core.ui.CardDepthStyleRepository
 import com.nuvio.app.core.ui.CardDepthStyleUiState
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
+import com.nuvio.app.core.poster.PosterCatalogRepository
+import com.nuvio.app.core.poster.PosterCatalogSource
 import com.nuvio.app.core.ui.DefaultCardDepthEdgeCoverage
 import com.nuvio.app.core.ui.DefaultCardDepthEdgeStrength
 import com.nuvio.app.core.ui.DefaultCardDepthSheenStrength
@@ -105,6 +108,11 @@ import nuvio.composeapp.generated.resources.settings_card_depth_title
 import nuvio.composeapp.generated.resources.settings_poster_card_radius
 import nuvio.composeapp.generated.resources.settings_poster_card_style
 import nuvio.composeapp.generated.resources.settings_poster_card_width
+import nuvio.composeapp.generated.resources.settings_poster_catalog_description
+import nuvio.composeapp.generated.resources.settings_poster_catalog_hint
+import nuvio.composeapp.generated.resources.settings_poster_catalog_other
+import nuvio.composeapp.generated.resources.settings_poster_catalog_title
+import nuvio.composeapp.generated.resources.settings_poster_catalog_tmdb
 import nuvio.composeapp.generated.resources.settings_poster_custom
 import nuvio.composeapp.generated.resources.settings_poster_description
 import nuvio.composeapp.generated.resources.settings_poster_hide_labels
@@ -173,6 +181,55 @@ internal fun LazyListScope.posterCustomizationSettingsContent(
                     onAlwaysShowLandscapeClearlogoChange = PosterCardStyleRepository::setAlwaysShowLandscapeClearlogo,
                     onShowLibraryBadgeChange = PosterCardStyleRepository::setShowLibraryBadge,
                 )
+            }
+        }
+    }
+    item {
+        PosterCatalogRepository.ensureLoaded()
+        val catalogSource by PosterCatalogRepository.source.collectAsState()
+        SettingsSection(
+            title = stringResource(Res.string.settings_poster_catalog_title),
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.settings_poster_catalog_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val options = listOf(
+                        PosterCatalogSource.Tmdb to stringResource(Res.string.settings_poster_catalog_tmdb),
+                        PosterCatalogSource.Other to stringResource(Res.string.settings_poster_catalog_other),
+                    )
+                    options.forEach { (source, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { PosterCatalogRepository.setSource(source) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = catalogSource == source,
+                                onClick = { PosterCatalogRepository.setSource(source) },
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(Res.string.settings_poster_catalog_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

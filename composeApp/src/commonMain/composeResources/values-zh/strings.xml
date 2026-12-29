@@ -788,6 +788,11 @@
     <string name="settings_poster_width_large">大</string>
     <string name="settings_poster_width_standard">标准</string>
     <!-- Custom Poster URL -->
+    <string name="settings_poster_catalog_title">海报目录</string>
+    <string name="settings_poster_catalog_description">选择搜索结果使用的海报来源；任一时刻只启用一家，切换立即生效，重启 App 后保留。</string>
+    <string name="settings_poster_catalog_tmdb">TMDB（中文标题 / 中文海报优先）</string>
+    <string name="settings_poster_catalog_other">其它来源（自定义海报 URL）</string>
+    <string name="settings_poster_catalog_hint">TMDB：优先 zh-CN 标题与中文海报；其它来源：使用下方自定义海报链接模板（{lang} 默认 zh-CN）。</string>
     <string name="settings_custom_poster_title">自定义海报来源</string>
     <string name="settings_custom_poster_description">提供外部服务的海报链接模板。若某部作品缺少对应占位符的值，则改用原始海报。</string>
     <string name="settings_custom_poster_placeholder">https://example.com/poster?id={id}&amp;id_type={id_type}&amp;type={type}</string>

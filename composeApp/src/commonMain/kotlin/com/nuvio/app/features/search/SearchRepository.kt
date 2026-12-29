@@ -59,6 +59,7 @@ private data class DiscoverRequestKey(
     val sources: List<DiscoverCatalogOption>,
     val hideUnreleasedContent: Boolean,
     val hasPendingAddonManifests: Boolean,
+    val posterSource: com.nuvio.app.core.poster.PosterCatalogSource,
 )
 
 object SearchRepository {
@@ -124,6 +125,8 @@ object SearchRepository {
             append(normalizedQuery.lowercase())
             append('|')
             append(HomeCatalogSettingsRepository.snapshot().hideUnreleasedContent)
+            append('|')
+            append(com.nuvio.app.core.poster.PosterCatalogRepository.current().key)
             append('|')
             append(hasPendingAddonManifests)
             append('|')
@@ -281,6 +284,7 @@ object SearchRepository {
             sources = sources,
             hideUnreleasedContent = hideUnreleasedContent,
             hasPendingAddonManifests = hasPendingAddonManifests,
+            posterSource = com.nuvio.app.core.poster.PosterCatalogRepository.current(),
         )
         if (canReuseRequestState(forceRefresh, requestKey, lastDiscoverRequestKey)) {
             log.d {
@@ -483,11 +487,13 @@ object SearchRepository {
             search = query,
             forceRefresh = forceRefresh,
         ).withUnreleasedFilter()
-        val posterPattern = com.nuvio.app.core.poster.CustomPosterUrlRepository.let {
-            it.ensureLoaded()
-            it.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.SEARCH)
+        val posterSource = com.nuvio.app.core.poster.PosterCatalogRepository.current()
+        val items = when (posterSource) {
+            com.nuvio.app.core.poster.PosterCatalogSource.Other ->
+                page.items.withCustomPosterUrls(com.nuvio.app.core.poster.PosterCatalogRepository.searchPosterPattern())
+            com.nuvio.app.core.poster.PosterCatalogSource.Tmdb ->
+                TmdbPosterCatalog.localize(page.items)
         }
-        val items = page.items.withCustomPosterUrls(posterPattern)
         require(items.isNotEmpty()) {
             getString(Res.string.search_error_no_results_for_catalog, catalogName)
         }
@@ -566,16 +572,16 @@ object SearchRepository {
                     if (latest.selectedCatalogKey != selectedCatalog.key || latest.selectedGenre != current.selectedGenre) {
                         return@fold
                     }
-                    val mergedItems = if (reset) {
+                    val baseItems = if (reset) {
                         page.items
                     } else {
                         mergeCatalogItems(latest.items, page.items)
-                    }.let { items ->
-                        val pattern = com.nuvio.app.core.poster.CustomPosterUrlRepository.let { repo ->
-                            repo.ensureLoaded()
-                            repo.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.SEARCH)
-                        }
-                        items.withCustomPosterUrls(pattern)
+                    }
+                    val mergedItems = when (com.nuvio.app.core.poster.PosterCatalogRepository.current()) {
+                        com.nuvio.app.core.poster.PosterCatalogSource.Other ->
+                            baseItems.withCustomPosterUrls(com.nuvio.app.core.poster.PosterCatalogRepository.searchPosterPattern())
+                        com.nuvio.app.core.poster.PosterCatalogSource.Tmdb ->
+                            TmdbPosterCatalog.localize(baseItems)
                     }
                     val supportsPagination = selectedCatalog.supportsPagination || page.rawItemCount >= CATALOG_PAGE_SIZE
                     val loadedNewItems = reset || mergedItems.size > latest.items.size
