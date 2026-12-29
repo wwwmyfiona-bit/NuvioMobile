@@ -83,7 +83,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.aggregate.AggregateSearchRequest
-import com.nuvio.app.features.aggregate.AggregateWebViewScreen
 import co.touchlab.kermit.Logger
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.build.AppFeaturePolicy
@@ -1296,7 +1295,7 @@ fun MetaDetailsScreen(
                                                             onWatchedClick = toggleWatched,
                                                             onSaveClick = toggleSaved,
                                                             onSaveLongClick = openLibraryListPicker,
-                                                            onAggregateSearch = { AggregateSearchRequest.request(meta.name) },
+                                                            onAggregateSearch = { AggregateSearchRequest.request(meta.id, meta.type, meta.name) },
                                                         )
                                                     }
                                                 } else {
@@ -1956,11 +1955,6 @@ fun MetaDetailsScreen(
             )
         }
 
-        val aggregateQuery by AggregateSearchRequest.query.collectAsStateWithLifecycle()
-        aggregateQuery?.let { searchQuery ->
-            AggregateWebViewScreen(query = searchQuery, onDismiss = { AggregateSearchRequest.consume() })
-        }
-
         val ratedEpisode = episodeToRate
         if (meta != null && ratedEpisode != null) {
             val ratingMedia = remember(meta, ratedEpisode) { meta.ratingReference(ratedEpisode) }
@@ -2494,7 +2488,7 @@ private fun ConfiguredMetaSections(
                     onWatchedClick = onWatchedClick,
                     onSaveClick = onSaveClick,
                     onSaveLongClick = onSaveLongClick,
-                    onAggregateSearch = { AggregateSearchRequest.request(meta.name) },
+                    onAggregateSearch = { AggregateSearchRequest.request(meta.id, meta.type, meta.name) },
                 )
             }
             MetaScreenSectionKey.OVERVIEW -> {

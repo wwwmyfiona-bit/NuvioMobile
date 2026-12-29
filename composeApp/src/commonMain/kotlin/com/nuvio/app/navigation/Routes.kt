@@ -41,6 +41,13 @@ data class DetailRoute(
     val episodeFocus: DetailEpisodeFocus? = null,
 ) : AppRoute
 
+/** 详情页「找资源」整页内置浏览器。 */
+@Serializable
+data class AggregateSearchRoute(
+    val query: String,
+    override val title: String = "找资源",
+) : AppRoute
+
 @Serializable
 data class DetailEpisodeFocus(
     val videoId: String,

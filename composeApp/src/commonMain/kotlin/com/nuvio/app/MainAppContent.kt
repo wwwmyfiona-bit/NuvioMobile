@@ -94,6 +94,9 @@ import com.nuvio.app.core.ui.localizedContinueWatchingSubtitle
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.platformExitApp
 import com.nuvio.app.features.addons.AddAddonResult
+import com.nuvio.app.features.aggregate.AggregateSearchRequest
+import com.nuvio.app.features.aggregate.AggregateSearchTitleResolver
+import com.nuvio.app.features.aggregate.AggregateWebViewScreen
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.isWaitingForFirstEnabledManifest
@@ -294,6 +297,13 @@ internal fun MainAppContent(
         }
         DisposableEffect(posterNavigation) {
             onDispose { posterNavigation.clear() }
+        }
+        val aggregateIntent by AggregateSearchRequest.pending.collectAsStateWithLifecycle()
+        LaunchedEffect(aggregateIntent) {
+            val intent = aggregateIntent ?: return@LaunchedEffect
+            AggregateSearchRequest.consume()
+            val query = AggregateSearchTitleResolver.resolve(intent.id, intent.type, intent.name)
+            navController.navigate(AggregateSearchRoute(query = query))
         }
         val liquidGlassNativeTabBarEnabled by remember {
             ThemeSettingsRepository.liquidGlassNativeTabBarEnabled
@@ -1628,6 +1638,12 @@ internal fun MainAppContent(
                         onPlayManually = onPlayManually,
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = LocalNavAnimatedContentScope.current,
+                    )
+                }
+                entry<AggregateSearchRoute> { route ->
+                    AggregateWebViewScreen(
+                        query = route.query,
+                        onDismiss = { navController.popBackStack() },
                     )
                 }
                 entry<PersonDetailRoute> { route ->

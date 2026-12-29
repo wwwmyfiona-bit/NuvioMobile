@@ -4,16 +4,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** 详情页 🔍 请求总线：MetaDetailsScreen 任意层级发起，WebView 页在根部统一接收展示。 */
-object AggregateSearchRequest {
-    private val _query = MutableStateFlow<String?>(null)
-    val query: StateFlow<String?> = _query.asStateFlow()
+/** 详情页 🔍 请求：带上媒体 id/type/原名，由根部解析中文片名后导航到整页找资源。 */
+data class AggregateSearchIntent(
+    val id: String,
+    val type: String,
+    val name: String,
+)
 
-    fun request(query: String) {
-        if (query.isNotBlank()) _query.value = query
+object AggregateSearchRequest {
+    private val _pending = MutableStateFlow<AggregateSearchIntent?>(null)
+    val pending: StateFlow<AggregateSearchIntent?> = _pending.asStateFlow()
+
+    fun request(id: String, type: String, name: String) {
+        if (name.isNotBlank()) {
+            _pending.value = AggregateSearchIntent(id = id, type = type, name = name)
+        }
     }
 
     fun consume() {
-        _query.value = null
+        _pending.value = null
     }
 }

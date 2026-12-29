@@ -1,5 +1,9 @@
 package com.nuvio.app.features.aggregate
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
@@ -8,26 +12,35 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -39,27 +52,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.nuvio.app.core.ui.nuvio
 import java.net.URLEncoder
 
 /**
- * 找资源原网页版（bebe 定版，不爬取）：内嵌 WebView 打开原站搜索结果，原站内容原样；
- * 教父验证页在 WebView 内自己跑（powSolve 是站点自带的客户端解题 JS，静等约 6 秒自动通过，
- * 不注入任何脚本、不操作验证）。外链（115 分享 / 磁力）交给系统处理，资源 bebe 自己存。
+ * 找资源整页内置浏览器（bebe 定版，不爬取）：导航页而非弹窗，顶部栏返回箭头 / 标题 /
+ * 教父·BT影视两个标签 / 右上角三点菜单（在浏览器中打开、复制链接、刷新）。
  *
- * 标签（FIX-WEB-TABS-20261228，去掉「全部」）：
- * - 教父网页：搜索 URL 实查 10 种形态全部 404/PoW 门后，不猜 URL——页面加载完成（验证过后）
- *   注入 JS 找站内搜索框填入片名并提交；只成功填一次，失败不循环，验证页不操作静等；
- * - BT影视网页：`https://www.btbtla.com/search/{词}` 200 且含条目卡——已确认；桌面 UA + 桌面
- *   viewport 缩放（自动搜索真机已验证可用，Dune 9 部）；切标签时 UA 同步切换。
+ * WebView：Cookie 持久化（教父验证/登录状态保留）、站内导航留在 WebView、返回键先退网页历史、
+ * 退到底回详情页；外链（magnet/ed2k/thunder/115 分享等）交给系统对应 App，无可用应用时弹提示。
  */
 private enum class AggregateWebTab(val label: String) {
-    Jiaofu("教父网页"),
-    Btys("BT影视网页"),
+    Jiaofu("教父"),
+    Btys("BT影视"),
 }
 
 private const val JIAOFU_HOME = "https://www.xn--wcv59z.com/"
@@ -82,10 +90,16 @@ private fun startUrl(tab: AggregateWebTab, query: String): String = when (tab) {
 
 private fun isInternalHost(url: Uri): Boolean = url.host?.lowercase() in allowedHosts
 
+private fun is115ShareLink(url: Uri): Boolean {
+    val host = url.host?.lowercase().orEmpty()
+    return host == "115.com" || host.endsWith(".115.com") ||
+        host == "115cdn.com" || host.endsWith(".115cdn.com")
+}
+
 /**
- * 教父自动搜索：找站内搜索框填入片名并提交（form.submit / 提交按钮 / 回车事件依次兜底）。
+ * 教父自动搜索：找站内搜索框填入片名并提交（提交按钮 / form.submit / 回车事件依次兜底）。
  * 找不到搜索框（验证页 / DOM 形态不同）返回 "0"，由 Kotlin 侧在下次页面完成时再试；
- * 成功后本对话框生命周期内不再注入（只填一次不循环）。验证页（无搜索框）不操作静等。
+ * 成功后本页面生命周期内不再注入（只填一次不循环）。验证页（无搜索框）不操作静等。
  */
 private fun jiaofuAutoSearchJs(query: String): String {
     val q = org.json.JSONObject.quote(query)
@@ -120,171 +134,253 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(0) }
-    // 教父自动搜索只成功填一次（含失败重试窗口）：成功后对话框内不再注入
+    var currentUrl by remember { mutableStateOf(startUrl(activeTab, query)) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var linkMessage by remember { mutableStateOf<String?>(null) }
+    // 教父自动搜索只成功填一次（含失败重试窗口）：成功后页面内不再注入
     var jiaofuSearchDone by remember { mutableStateOf(false) }
     // 教父保持移动版 UA（取 WebView 默认）；BT影视切桌面 UA
     var mobileUa by remember { mutableStateOf("") }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize().padding(8.dp),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+    fun applyTabSettings(view: WebView, tab: AggregateWebTab) {
+        val desktop = tab == AggregateWebTab.Btys
+        view.settings.userAgentString = userAgentFor(tab, mobileUa)
+        view.settings.useWideViewPort = true
+        view.settings.loadWithOverviewMode = true
+        view.settings.setSupportZoom(desktop)
+        view.settings.builtInZoomControls = desktop
+        view.settings.displayZoomControls = false
+    }
+
+    fun openExternal(uri: Uri) {
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            linkMessage = "未找到可打开 ${uri.scheme ?: "该"} 链接的应用，请先安装对应 App"
+        } catch (error: Exception) {
+            linkMessage = "打开失败：${error.message ?: error.javaClass.simpleName}"
+        }
+    }
+
+    fun copyLink() {
+        val url = currentUrl.ifBlank { startUrl(activeTab, query) }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            linkMessage = "当前设备没有剪贴板服务"
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("url", url))
+        Toast.makeText(context, "已复制链接", Toast.LENGTH_SHORT).show()
+    }
+
+    fun switchTab(tab: AggregateWebTab) {
+        if (activeTab == tab) return
+        activeTab = tab
+        if (tab == AggregateWebTab.Jiaofu) {
+            jiaofuSearchDone = false
+        }
+        val url = startUrl(tab, query)
+        currentUrl = url
+        pageProgress = 0
+        webViewRef?.let { view ->
+            applyTabSettings(view, tab)
+            view.loadUrl(url)
+        }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        val view = webViewRef
+                        if (view != null && view.canGoBack()) view.goBack() else onDismiss()
+                    },
+                    modifier = Modifier.size(40.dp),
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "网页后退",
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clickable(enabled = canGoBack) { webViewRef?.goBack() },
-                        tint = if (canGoBack) {
-                            MaterialTheme.nuvio.colors.textPrimary
-                        } else {
-                            MaterialTheme.nuvio.colors.textMuted
-                        },
-                    )
-                    Text(
-                        text = "找资源（原网页）",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.nuvio.colors.textPrimary,
-                        modifier = Modifier.weight(1f).padding(start = 10.dp),
-                    )
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "关闭",
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clickable { onDismiss() },
+                        contentDescription = "返回",
                         tint = MaterialTheme.nuvio.colors.textPrimary,
                     )
                 }
-
+                Text(
+                    text = "找资源",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.nuvio.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(8.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AggregateWebTab.entries.forEach { tab ->
-                        FilterChip(
-                            selected = activeTab == tab,
-                            onClick = {
-                                if (activeTab != tab) {
-                                    activeTab = tab
-                                    webViewRef?.let { wv ->
-                                        // 切标签同步切 UA（BT影视桌面版 / 教父移动版）并重开对应站
-                                        wv.settings.userAgentString = userAgentFor(tab, mobileUa)
-                                        // BT影视桌面版：开内置缩放（桌面 viewport 手势缩放）；教父保持移动版默认
-                                        wv.settings.setSupportZoom(tab == AggregateWebTab.Btys)
-                                        wv.settings.builtInZoomControls = tab == AggregateWebTab.Btys
-                                        wv.settings.displayZoomControls = false
-                                        wv.loadUrl(startUrl(tab, query))
-                                    }
-                                }
+                        val selected = activeTab == tab
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
                             },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
+                            modifier = Modifier.clickable { switchTab(tab) },
+                        ) {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "更多",
+                            tint = MaterialTheme.nuvio.colors.textPrimary,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("在浏览器中打开") },
+                            onClick = {
+                                menuExpanded = false
+                                openExternal(Uri.parse(currentUrl.ifBlank { startUrl(activeTab, query) }))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("复制链接") },
+                            onClick = {
+                                menuExpanded = false
+                                copyLink()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("刷新") },
+                            onClick = {
+                                menuExpanded = false
+                                webViewRef?.reload()
                             },
                         )
                     }
                 }
+            }
 
-                if (pageProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { pageProgress / 100f },
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    )
-                }
-
-                AndroidView(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
-                    factory = { context ->
-                        // Cookie 持久化：教父验证通行与站内登录态在 WebView 内自己产生并保留（不读外部 Cookie 文件）。
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        WebView(context).apply {
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
-                            settings.cacheMode = WebSettings.LOAD_DEFAULT
-                            // 教父默认标签=移动版 UA；BT影视标签切换时换桌面 UA 并开缩放
-                            mobileUa = settings.userAgentString
-                            settings.userAgentString = userAgentFor(activeTab, mobileUa)
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView,
-                                    request: WebResourceRequest,
-                                ): Boolean {
-                                    val uri = request.url
-                                    val scheme = uri.scheme?.lowercase().orEmpty()
-                                    // 外链交给系统：115 分享 / 磁力 / 其它站，资源 bebe 自己存
-                                    if (scheme !in setOf("http", "https") || !isInternalHost(uri)) {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                                        }
-                                        return true
-                                    }
-                                    return false
-                                }
-
-                                override fun onPageFinished(view: WebView, url: String?) {
-                                    canGoBack = view.canGoBack()
-                                    // 验证通行/登录态落盘，重进 App 不丢
-                                    CookieManager.getInstance().flush()
-                                    view.evaluateJavascript(CLEANUP_JS, null)
-                                    // 教父自动搜索：验证过后（搜索框出现）填入片名并提交；只成功填一次
-                                    if (activeTab == AggregateWebTab.Jiaofu && !jiaofuSearchDone) {
-                                        view.evaluateJavascript(jiaofuAutoSearchJs(query)) { result ->
-                                            if (result?.trim()?.removeSurrounding("\"") == "1") {
-                                                jiaofuSearchDone = true
-                                            }
-                                        }
-                                    }
-                                }
-
-                                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                                    canGoBack = view.canGoBack()
-                                }
-                            }
-                            // 首次加载：默认「全部」= BT影视搜索结果（实查确认的 URL 形态）
-                            loadUrl(startUrl(activeTab, query))
-                            webViewRef = this
-                        }
-                    },
-                    update = { view -> view.layoutParams = view.layoutParams },
-                )
-
-                Text(
-                    text = "教父：验证页自动通过后自动带片名站内搜索；BT影视走电脑桌面版。115 分享 / 磁力链接交给系统打开，资源自己存。",
-                    modifier = Modifier.padding(top = 6.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (pageProgress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { pageProgress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
+
+            AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                factory = { viewContext ->
+                    // Cookie 持久化：教父验证通行与站内登录态在 WebView 内自己产生并保留（不读外部 Cookie 文件）。
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    WebView(viewContext).apply {
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        settings.setSupportMultipleWindows(false)
+                        // 教父默认标签=移动版 UA；BT影视标签切桌面 UA 并开缩放
+                        mobileUa = settings.userAgentString
+                        applyTabSettings(this, activeTab)
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView,
+                                request: WebResourceRequest,
+                            ): Boolean {
+                                val uri = request.url
+                                val scheme = uri.scheme?.lowercase().orEmpty()
+                                val web = scheme == "http" || scheme == "https"
+                                // 站内导航留在 WebView；外链（magnet/ed2k/thunder/115 分享/其它站）交给系统 App
+                                if (web && isInternalHost(uri)) return false
+                                openExternal(uri)
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                currentUrl = url ?: currentUrl
+                                canGoBack = view.canGoBack()
+                            }
+
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                if (!url.isNullOrBlank()) currentUrl = url
+                                canGoBack = view.canGoBack()
+                                // 验证通行/登录态落盘，重进 App 不丢
+                                CookieManager.getInstance().flush()
+                                view.evaluateJavascript(CLEANUP_JS, null)
+                                // 教父自动搜索：验证过后（搜索框出现）填入片名并提交；只成功填一次
+                                if (activeTab == AggregateWebTab.Jiaofu && !jiaofuSearchDone) {
+                                    view.evaluateJavascript(jiaofuAutoSearchJs(query)) { result ->
+                                        if (result?.trim()?.removeSurrounding("\"") == "1") {
+                                            jiaofuSearchDone = true
+                                        }
+                                    }
+                                }
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                if (!url.isNullOrBlank()) currentUrl = url
+                                canGoBack = view.canGoBack()
+                            }
+                        }
+                        loadUrl(startUrl(activeTab, query))
+                        webViewRef = this
+                    }
+                },
+                update = { view -> view.layoutParams = view.layoutParams },
+            )
         }
     }
 
-    // 对话框关闭时把 WebView Cookie 刷盘（验证通行/登录态保留）
+    linkMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { linkMessage = null },
+            title = { Text("提示") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { linkMessage = null }) { Text("知道了") }
+            },
+        )
+    }
+
+    // 页面关闭时把 WebView Cookie 刷盘（验证通行/登录态保留）
     DisposableEffect(Unit) {
         onDispose { CookieManager.getInstance().flush() }
     }
 
-    // 返回键：WebView 能后退则回退网页历史，否则关闭对话框
-    BackHandler(enabled = canGoBack) {
-        webViewRef?.goBack()
+    // 返回键：WebView 能后退则回退网页历史，退到底回详情页
+    BackHandler {
+        val view = webViewRef
+        if (view != null && view.canGoBack()) view.goBack() else onDismiss()
     }
 }
