@@ -145,7 +145,8 @@ private const val CLEANUP_JS = "(function(){try{" +
 @Composable
 actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(AggregateWebTab.Jiaofu) }
+    // 默认直接打开 BT影视（桌面 UA + 桌面视口），打开即电脑端页面，无需手动切换
+    var activeTab by remember { mutableStateOf(AggregateWebTab.Btys) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(0) }
@@ -159,7 +160,9 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
 
     fun applyTabSettings(view: WebView, tab: AggregateWebTab) {
         val desktop = tab == AggregateWebTab.Btys
+        // 教父始终移动版 UA（保留可过人机验证的形态）；BT影视桌面 UA
         view.settings.userAgentString = userAgentFor(tab, mobileUa)
+        // 桌面视口：BT影视开桌面宽度与缩放；教父保持移动版默认
         view.settings.useWideViewPort = true
         view.settings.loadWithOverviewMode = true
         view.settings.setSupportZoom(desktop)
