@@ -194,7 +194,12 @@ internal object Nuvio115Streams {
             }
         }
         if (entries.isEmpty() && !title.isNullOrBlank()) {
-            entries = Nuvio115Index.entriesMatchingTitle(title, season, episode)
+            entries = Nuvio115Index.entriesMatchingTitle(
+                title = title,
+                season = season,
+                episode = episode,
+                series = type.lowercase() != "movie",
+            )
         }
         if (entries.isEmpty() && allowScan) {
             // An empty index means the first click after the token was saved: scan right away.

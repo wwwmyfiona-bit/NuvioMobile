@@ -25,6 +25,8 @@ internal data class Nuvio115Entry(
     val entryId: String = "",
     /** 动漫/剧集按季拆条目用的季号（标题/文件名解析，取不到为 null）。 */
     val season: Int? = null,
+    /** 剧集集号（电影/剧场版为 null）；与 season 一起把条目精确对应到文件。 */
+    val episode: Int? = null,
     /** 多源元数据绑定：TMDB（播放时从 tmdb: id 解析回填）、Bangumi（动漫搜索绑定）。 */
     val tmdbId: Int? = null,
     val bgmId: Int? = null,
@@ -100,31 +102,49 @@ internal object Nuvio115Index {
         val index = load()
         if (index.isEmpty()) return true
         var changed = false
-        val migrated = index.mapValues { (_, entries) ->
-            entries.map { entry ->
+        val migrated = linkedMapOf<String, MutableList<Nuvio115Entry>>()
+        for ((key, entries) in index) {
+            val base = key.substringBefore(':')
+            for (entry in entries) {
                 var next = entry
                 if (next.entryId.isBlank()) {
-                    next = next.copy(entryId = "p" + kotlin.math.abs(next.path.hashCode()).toString(16))
+                    next = next.copy(entryId = stableEntryId(next.path))
                     changed = true
                 }
-                val parsedSeason = parseSeasonFromTitle(next.title) ?: parseSeasonFromTitle(next.path)
-                if (parsedSeason != null && next.season != parsedSeason) {
-                    next = next.copy(season = parsedSeason)
+                // 以路径（真实文件名/目录名）为准修复季集，其次看标题；旧错键在这里归位。
+                val parsed = parseEpisodeFromText(next.path) ?: parseEpisodeFromText(next.title)
+                val season = parsed?.first ?: next.season ?: parseSeasonNumber(next.path) ?: parseSeasonNumber(next.title)
+                val episode = parsed?.second ?: next.episode
+                if (season != null && next.season != season) {
+                    next = next.copy(season = season)
                     changed = true
                 }
-                next
+                if (episode != null && next.episode != episode) {
+                    next = next.copy(episode = episode)
+                    changed = true
+                }
+                val newKey = if (season != null && episode != null) "$base:$season:$episode" else base
+                if (newKey != key) changed = true
+                val list = migrated.getOrPut(newKey) { mutableListOf() }
+                if (list.none { it.path == next.path }) list += next
             }
         }
         if (!changed) return true
         return runCatching {
-            save(migrated)
+            save(migrated.mapValues { it.value.toList() })
             true
         }.getOrElse { false }
     }
 
-    /** 按季拆条目：返回 季号 -> 条目列表（无季号条目归到 null 季）。 */
-    fun seasonsFor(mediaKey: String): Map<Int?, List<Nuvio115Entry>> =
-        entriesFor(mediaKey).groupBy { it.season }
+    /** 按季拆条目：返回 季号 -> 条目列表（无季号条目归到 null 季）。兼容传基础 tt 键或完整键。 */
+    fun seasonsFor(mediaKey: String): Map<Int?, List<Nuvio115Entry>> {
+        val index = load()
+        val base = mediaKey.substringBefore(':')
+        val entries = index.filterKeys { it == mediaKey || it.startsWith("$base:") }.values.flatten()
+        return entries.groupBy { it.season }
+    }
+
+    internal fun stableEntryId(path: String): String = "p" + kotlin.math.abs(path.hashCode()).toString(16)
 
     /** 播放命中 tmdb 条目时回填绑定（幂等，只在新值非空时写入）。 */
     fun bindTmdb(mediaKey: String, tmdbId: Int): Boolean {
@@ -151,21 +171,6 @@ internal object Nuvio115Index {
         return runCatching { save(index + (mediaKey to updated)); true }.getOrElse { false }
     }
 
-    private fun parseSeasonFromTitle(text: String): Int? {
-        Regex("第\\s*([0-9一二三四五六七八九十]+)\\s*[季部]").find(text)?.let { match ->
-            val token = match.groupValues[1]
-            val cn = mapOf("一" to 1, "二" to 2, "三" to 3, "四" to 4, "五" to 5, "六" to 6, "七" to 7, "八" to 8, "九" to 9)
-            return when {
-                token.all { it.isDigit() } -> token.toInt()
-                token.length == 1 && token in cn -> cn[token]
-                token == "十" -> 10
-                else -> null
-            }
-        }
-        Regex("(?<![0-9a-zA-Z])[Ss](\\d{1,2})(?![0-9])").find(text)?.let { return it.groupValues[1].toIntOrNull() }
-        return null
-    }
-
     fun keyCount(): Int = load().size
 
     fun pendingCount(): Int {
@@ -184,7 +189,12 @@ internal object Nuvio115Index {
      * matched too, since release names often carry the original title. Season/episode, when the
      * request names them, must agree with what the entry parsed to.
      */
-    fun entriesMatchingTitle(title: String, season: Int?, episode: Int?): List<Nuvio115Entry> {
+    fun entriesMatchingTitle(
+        title: String,
+        season: Int?,
+        episode: Int?,
+        series: Boolean = season != null || episode != null,
+    ): List<Nuvio115Entry> {
         val wanted = normalizeTitle(title)
         if (wanted.isBlank()) return emptyList()
         return load().values.flatten().filter { entry ->
@@ -192,26 +202,30 @@ internal object Nuvio115Index {
             val matchesName = parsed.titleNorm == wanted ||
                 (parsed.titleNorm.length >= 3 && (wanted in parsed.titleNorm || parsed.titleNorm in wanted)) ||
                 (parsed.fileNorm.length >= 3 && (wanted in parsed.fileNorm || parsed.fileNorm in wanted))
-            val matchesEpisode = if (parsed.season != null && season != null) {
-                parsed.season == season && (episode == null || parsed.episode == episode)
+            if (!matchesName) return@filter false
+            if (series) {
+                // 剧集必须按季精确匹配：季号未知的条目（电影/剧场版）不参与，多季绝不整包混在一起
+                val wantSeason = season ?: return@filter false
+                parsed.season == wantSeason && (episode == null || parsed.episode == episode)
             } else {
-                true
+                // 电影请求只匹配电影条目（无季无集），不把剧集集数当电影
+                parsed.season == null && parsed.episode == null
             }
-            matchesName && matchesEpisode
         }
     }
 
-    private val entryEpisode = Regex("[Ss](\\d{1,2})[Ee](\\d{1,3})")
+    private val episodeMarker = Regex(
+        "(?i)(?:[Ss]\\d{1,2}[Ee]\\d{1,3}|第\\s*[0-9一二三四五六七八九十百零两]+\\s*[集话話]|" +
+            "第\\s*[0-9一二三四五六七八九十百零两]+\\s*[季部]|season[ ._-]*\\d{1,2}|[Ss]\\d{1,2}(?![0-9]))",
+    )
 
     private fun parseEntry(entry: Nuvio115Entry): ParsedEntry {
+        val fromPath = parseEpisodeFromText(entry.path)
+        val fromTitle = parseEpisodeFromText(entry.title)
+        val season = entry.season ?: fromPath?.first ?: fromTitle?.first
+        val episode = entry.episode ?: fromPath?.second ?: fromTitle?.second
         var name = entry.title
-        var season: Int? = null
-        var episode: Int? = null
-        entryEpisode.find(name)?.let { match ->
-            season = match.groupValues[1].toIntOrNull()
-            episode = match.groupValues[2].toIntOrNull()
-            name = name.substring(0, match.range.first)
-        }
+        episodeMarker.find(name)?.let { match -> name = name.substring(0, match.range.first) }
         val paren = name.lastIndexOf('(')
         if (paren > 0 && name.substring(paren).contains(Regex("\\d{4}"))) {
             name = name.substring(0, paren)
@@ -241,6 +255,52 @@ internal object Nuvio115Index {
  * OpenList app, parses release names, resolves IMDb ids with IMDb's public suggestion endpoint,
  * keeps ambiguous matches in `pending` instead of writing them, and attaches same-title subtitles.
  */
+private val releaseSxE = Regex("[Ss](\\d{1,2})[Ee](\\d{1,3})")
+private val releaseNxN = Regex("(?<![0-9])(\\d{1,2})x(\\d{1,3})(?![0-9])")
+private val releaseCnEpisode = Regex("第\\s*(\\d{1,3})\\s*[集话話]")
+private val releaseCnSeason = Regex("第\\s*([0-9一二三四五六七八九十百零两]+)\\s*[季部]")
+private val releaseBareSeason = Regex("(?<![0-9a-zA-Z])[Ss](\\d{1,2})(?![0-9])")
+private val releaseSeasonWord = Regex("(?i)\\bseason[ ._-]*(\\d{1,2})\\b")
+
+/** 季号解析：第X季/第X部（中文数字或阿拉伯数字）、S01、Season 2；取不到返回 null。 */
+internal fun parseSeasonNumber(text: String): Int? {
+    releaseCnSeason.find(text)?.let { return parseChineseNumber(it.groupValues[1]) }
+    releaseBareSeason.find(text)?.let { return it.groupValues[1].toIntOrNull() }
+    releaseSeasonWord.find(text)?.let { return it.groupValues[1].toIntOrNull() }
+    return null
+}
+
+/**
+ * 集号解析（季, 集）：
+ * - S01E02 / 1x02：文件名自带季号，直接采用；
+ * - 第02集：季号优先取文件名里的 第X季/Sxx，其次取目录路径里的季号，都没有才按单季剧记第 1 季。
+ * 这样多季剧的“第X集”文件会按所在季目录归位，不再全部揉到第一季。
+ */
+internal fun parseEpisodeFromText(text: String, pathHint: String? = null): Pair<Int, Int>? {
+    releaseSxE.find(text)?.let { return it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+    releaseNxN.find(text)?.let { return it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+    val episode = releaseCnEpisode.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+    val season = parseSeasonNumber(text) ?: pathHint?.let(::parseSeasonNumber) ?: 1
+    return season to episode
+}
+
+private fun parseChineseNumber(token: String): Int? {
+    if (token.isEmpty()) return null
+    if (token.all { it.isDigit() }) return token.toIntOrNull()
+    val digits = mapOf(
+        '零' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4,
+        '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9,
+    )
+    if (token == "十") return 10
+    if ('十' in token) {
+        val parts = token.split('十')
+        val tens = if (parts[0].isEmpty()) 1 else digits[parts[0][0]] ?: return null
+        val ones = if (parts.size > 1 && parts[1].isNotEmpty()) digits[parts[1][0]] ?: return null else 0
+        return tens * 10 + ones
+    }
+    return if (token.length == 1) digits[token[0]] else null
+}
+
 internal object Nuvio115Scanner {
     private const val ROOT = "/115/movies"
     private const val MAX_DEPTH = 3
@@ -251,10 +311,11 @@ internal object Nuvio115Scanner {
     )
     private val SUB_EXT = setOf(".srt", ".ass", ".ssa", ".vtt", ".sub")
 
-    private val episodeSxE = Regex("[Ss](\\d{1,2})[Ee](\\d{1,3})")
-    private val episodeNxN = Regex("(?<![0-9])(\\d{1,2})x(\\d{1,3})(?![0-9])")
-    private val episodeCn = Regex("第\\s*(\\d{1,3})\\s*[集话話]")
-    private val episodeCut = Regex("[._ -][Ss]\\d{1,2}[Ee]\\d{1,3}.*$")
+    private val episodeCut = Regex(
+        "(?i)(?:(?<=[._ -])|^)(?:[Ss]\\d{1,2}[Ee]\\d{1,3}|" +
+            "第\\s*[0-9一二三四五六七八九十百零两]+\\s*[季部集话話]|" +
+            "season[ ._-]*\\d{1,2}|[Ss]\\d{1,2}(?![0-9])).*$",
+    )
     private val yearRegex = Regex("(?<![0-9])((?:19|20)\\d{2})(?![0-9])")
     private val separators = Regex("[._]+")
     private val spaces = Regex("\\s+")
@@ -322,21 +383,21 @@ internal object Nuvio115Scanner {
         val videos = files.filter { it.name.extension() in VIDEO_EXT }
         val subs = files.filter { it.name.extension() in SUB_EXT }
 
-        val index = Nuvio115Index.load()
-            .mapValues { it.value.toMutableList() }
-            .toMutableMap()
-        val indexedPaths = index.values.flatMap { entries -> entries.map { it.path } }.toSet()
+        val previousByPath = Nuvio115Index.load().values.flatten().associateBy { it.path }
         val pending = mutableListOf<Nuvio115Pending>()
+        // 每次扫描按当前文件重建索引：旧错键（如多季揉到第一季）会被归位，不留重复。
+        val rebuilt = linkedMapOf<String, MutableList<Nuvio115Entry>>()
+        val lookupCache = mutableMapOf<String, Result<List<ImdbCandidate>>>()
 
         for (video in videos) {
-            if (video.path in indexedPaths) continue
             val parsed = parseRelease(video.name)
             if (parsed.title.isBlank()) {
                 pending += Nuvio115Pending(video.path, video.name, reason = "unparseable filename")
                 continue
             }
-            val episode = parseEpisode(video.name)
-            val lookup = runCatching { Nuvio115Client.imdbSuggest(parsed.title) }
+            val episode = parseEpisode(video.name, video.path)
+            val lookupKey = parsed.title.lowercase() + "|" + (parsed.year ?: "") + "|" + (episode != null)
+            val lookup = lookupCache.getOrPut(lookupKey) { runCatching { Nuvio115Client.imdbSuggest(parsed.title) } }
             val candidates = lookup.getOrNull()
             if (candidates == null) {
                 pending += Nuvio115Pending(
@@ -371,20 +432,23 @@ internal object Nuvio115Scanner {
             } else {
                 "${hit.title} (${hit.year ?: parsed.year ?: ""})".trim() + qualitySuffix(parsed.quality)
             }
+            val previous = previousByPath[video.path]
             val entry = Nuvio115Entry(
                 path = video.path,
                 title = label,
                 subs = subsFor(video.path, subs),
+                entryId = previous?.entryId?.takeIf { it.isNotBlank() } ?: Nuvio115Index.stableEntryId(video.path),
+                season = episode?.first,
+                episode = episode?.second,
+                tmdbId = previous?.tmdbId,
+                bgmId = previous?.bgmId,
+                aliases = previous?.aliases.orEmpty(),
             )
-            val existing = index[key] ?: mutableListOf()
+            val existing = rebuilt.getOrPut(key) { mutableListOf() }
             if (existing.none { it.path == video.path }) existing += entry
-            index[key] = existing
         }
 
-        // Drop entries whose file disappeared from the mount.
-        val presentPaths = videos.map { it.path }.toSet()
-        val cleaned = index.mapValues { (_, entries) -> entries.filter { it.path in presentPaths } }
-            .filterValues { it.isNotEmpty() }
+        val cleaned = rebuilt.mapValues { it.value.toList() }.filterValues { it.isNotEmpty() }
         Nuvio115Index.save(cleaned)
         Nuvio115Index.savePending(pending)
         lastSummary = Nuvio115ScanSummary(
@@ -449,13 +513,8 @@ internal object Nuvio115Scanner {
         return "und"
     }
 
-    internal fun parseEpisode(name: String): Pair<Int, Int>? {
-        val stem = name.substringBeforeLast('.', name)
-        episodeSxE.find(stem)?.let { return it.groupValues[1].toInt() to it.groupValues[2].toInt() }
-        episodeNxN.find(stem)?.let { return it.groupValues[1].toInt() to it.groupValues[2].toInt() }
-        episodeCn.find(stem)?.let { return 1 to it.groupValues[1].toInt() }
-        return null
-    }
+    internal fun parseEpisode(name: String, path: String? = null): Pair<Int, Int>? =
+        parseEpisodeFromText(name, path)
 
     internal data class ParsedRelease(val title: String, val year: Int?, val quality: String)
 
@@ -518,6 +577,10 @@ internal object Nuvio115Scanner {
                 return null to exactTv
             }
             pool = tv.ifEmpty { candidates }
+        } else {
+            // 电影对电影：同名电影/剧集（甚至同年）并存时，电影请求只从电影类候选里选
+            val movies = candidates.filter { it.kind == "movie" || it.kind == "short" || it.kind == "video" }
+            if (movies.isNotEmpty()) pool = movies
         }
         val exact = pool.filter { norm(it.title) == norm(title) && (year == null || it.year == year) }
         if (exact.size == 1) return exact[0] to emptyList()
