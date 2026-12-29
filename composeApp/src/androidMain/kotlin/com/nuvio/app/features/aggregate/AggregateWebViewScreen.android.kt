@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -40,7 +39,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -152,7 +150,6 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
     var pageProgress by remember { mutableIntStateOf(0) }
     var currentUrl by remember { mutableStateOf(startUrl(activeTab, query)) }
     var menuExpanded by remember { mutableStateOf(false) }
-    var linkMessage by remember { mutableStateOf<String?>(null) }
     // 教父自动搜索只成功填一次（含失败重试窗口）：成功后页面内不再注入
     var jiaofuSearchDone by remember { mutableStateOf(false) }
     // 教父保持移动版 UA（取 WebView 默认）；BT影视切桌面 UA
@@ -175,9 +172,13 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            linkMessage = "未找到可打开 ${uri.scheme ?: "该"} 链接的应用，请先安装对应 App"
+            Toast.makeText(
+                context,
+                "未找到可打开 ${uri.scheme ?: "该"} 链接的应用，请先安装对应 App",
+                Toast.LENGTH_LONG,
+            ).show()
         } catch (error: Exception) {
-            linkMessage = "打开失败：${error.message ?: error.javaClass.simpleName}"
+            Toast.makeText(context, "打开失败：${error.message ?: error.javaClass.simpleName}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -185,7 +186,7 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
         val url = currentUrl.ifBlank { startUrl(activeTab, query) }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         if (clipboard == null) {
-            linkMessage = "当前设备没有剪贴板服务"
+            Toast.makeText(context, "当前设备没有剪贴板服务", Toast.LENGTH_SHORT).show()
             return
         }
         clipboard.setPrimaryClip(ClipData.newPlainText("url", url))
@@ -396,17 +397,6 @@ actual fun AggregateWebViewScreen(query: String, onDismiss: () -> Unit) {
                 update = { view -> view.layoutParams = view.layoutParams },
             )
         }
-    }
-
-    linkMessage?.let { message ->
-        AlertDialog(
-            onDismissRequest = { linkMessage = null },
-            title = { Text("提示") },
-            text = { Text(message) },
-            confirmButton = {
-                TextButton(onClick = { linkMessage = null }) { Text("知道了") }
-            },
-        )
     }
 
     // 页面关闭时把 WebView Cookie 刷盘（验证通行/登录态保留）
